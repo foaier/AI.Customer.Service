@@ -11,7 +11,9 @@ namespace AI.Customer.Service.Service;
 /// </summary>
 /// <param name="repository"> 本 owner 回执仓储。 </param>
 /// <param name="tasks"> 可靠事件仓储。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 public sealed class CommandJournal(IReceptionRepository repository, ITaskRepository tasks, TimeProvider clock)
 {
     /// <summary>
@@ -51,7 +53,7 @@ public sealed class CommandJournal(IReceptionRepository repository, ITaskReposit
         receipt.RequestId = request;
         receipt.Fingerprint = Fingerprint(input);
         receipt.ResultJson = JsonSerializer.Serialize(result, JsonDefaults.Options);
-        receipt.CreatedAt = clock.GetUtcNow().UtcDateTime;
+        receipt.CreatedAt = clock.GetLocalNow().LocalDateTime;
         receipt.TraceId = actor.TraceId;
         repository.AddCommand(receipt);
         return result;
@@ -72,7 +74,7 @@ public sealed class CommandJournal(IReceptionRepository repository, ITaskReposit
         task.EpisodeId = episode;
         task.Payload = JsonSerializer.Serialize(payload, JsonDefaults.Options);
         task.TraceId = trace;
-        task.CreatedAt = clock.GetUtcNow().UtcDateTime;
+        task.CreatedAt = clock.GetLocalNow().LocalDateTime;
         task.DueAt = task.CreatedAt;
         tasks.Add(task);
     }
