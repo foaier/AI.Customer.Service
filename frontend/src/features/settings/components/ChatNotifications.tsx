@@ -6,9 +6,8 @@ import { ApiError, put, request } from "@/shared/api/client";
 type ChatConfiguration = {
     version: number;
     enabled: boolean;
-    activeProvider: "WECOM_ROBOT" | "ADSALE";
+    deploymentEnabled: boolean;
     publicBaseUrl: string;
-    apiTokenConfigured: boolean;
     chatGroup: Record<string, string>;
 };
 const groups = [
@@ -28,18 +27,12 @@ export default function ChatNotifications() {
     const [saved, setSaved] = useState<ChatConfiguration | null>(null);
     const [draft, setDraft] = useState<Record<string, string>>({});
     const [enabled, setEnabled] = useState(false);
-    const [provider, setProvider] = useState<ChatConfiguration["activeProvider"]>("WECOM_ROBOT");
     const [publicBaseUrl, setPublicBaseUrl] = useState("");
-    const [apiToken, setApiToken] = useState("");
-    const [clearApiToken, setClearApiToken] = useState(false);
     function accept(value: ChatConfiguration) {
         setSaved(value);
         setDraft(readGroups(value));
         setEnabled(value.enabled);
-        setProvider(value.activeProvider);
         setPublicBaseUrl(value.publicBaseUrl || "");
-        setApiToken("");
-        setClearApiToken(false);
     }
     const [revision, setRevision] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -76,10 +69,7 @@ export default function ChatNotifications() {
         saved &&
         (groups.some(({ key }) => (draft[key] || "").trim() !== readGroups(saved)[key]) ||
             enabled !== saved.enabled ||
-            provider !== saved.activeProvider ||
-            publicBaseUrl.trim() !== (saved.publicBaseUrl || "") ||
-            apiToken.length > 0 ||
-            clearApiToken);
+            publicBaseUrl.trim() !== (saved.publicBaseUrl || ""));
     const save = async (event: FormEvent) => {
         event.preventDefault();
         if (!saved || !changed || saving) return;
@@ -90,10 +80,7 @@ export default function ChatNotifications() {
             const value = await put<ChatConfiguration>(path, {
                 version: saved.version,
                 enabled,
-                activeProvider: provider,
                 publicBaseUrl: publicBaseUrl.trim(),
-                ...(apiToken ? { apiToken } : {}),
-                clearApiToken,
                 chatGroup: Object.fromEntries(groups.map(({ key }) => [key, (draft[key] || "").trim()])),
             });
             accept(value);
@@ -117,21 +104,17 @@ export default function ChatNotifications() {
             </div>
             <fieldset disabled={loading || saving || !saved} className="chat-notification-options">
                 <label className="chat-notification-field">
-                    <span>启用通知</span>
+                    <span>启用消息推送</span>
                     <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
                 </label>
-                <p className="settings-footnote">统一控制群通知和邮件通知。关闭后待发送任务暂停，重新启用后继续。</p>
-                <label className="chat-notification-field">
-                    <span>通知通道</span>
-                    <select
-                        aria-label="通知通道"
-                        value={provider}
-                        onChange={(event) => setProvider(event.target.value as ChatConfiguration["activeProvider"])}
-                    >
-                        <option value="WECOM_ROBOT">企业微信机器人</option>
-                        <option value="ADSALE">雅式企微</option>
-                    </select>
-                </label>
+                <p className="settings-footnote">
+                    默认关闭。关闭后不生成新的企微通知，已有群通知和邮件任务暂停，重新启用后继续。
+                </p>
+                {saved && !saved.deploymentEnabled && (
+                    <p className="settings-footnote" role="status">
+                        服务器尚未启用消息推送。可以保存配置，启用后才会发送。
+                    </p>
+                )}
                 <label className="chat-notification-field">
                     <span>客服站点地址</span>
                     <input
@@ -143,41 +126,8 @@ export default function ChatNotifications() {
                         placeholder="https://support.example.com"
                     />
                 </label>
-                {provider === "ADSALE" && (
-                    <>
-                        <label className="chat-notification-field">
-                            <span>API Token{saved?.apiTokenConfigured ? "（已配置）" : "（未配置）"}</span>
-                            <input
-                                type="password"
-                                value={apiToken}
-                                onChange={(event) => {
-                                    setApiToken(event.target.value);
-                                    setClearApiToken(false);
-                                }}
-                                maxLength={2048}
-                                autoComplete="new-password"
-                                placeholder="留空保留原令牌"
-                            />
-                        </label>
-                        <label className="chat-notification-field">
-                            <span>清除已保存令牌</span>
-                            <input
-                                type="checkbox"
-                                checked={clearApiToken}
-                                onChange={(event) => {
-                                    setClearApiToken(event.target.checked);
-                                    setApiToken("");
-                                }}
-                            />
-                        </label>
-                    </>
-                )}
             </fieldset>
-            <p className="settings-footnote">
-                {provider === "WECOM_ROBOT"
-                    ? "填写群机器人 Webhook 中 key= 后的 Hook ID，无需填写完整地址。"
-                    : "填写雅式群 ID。切换通道后，旧通道任务需管理员处理。"}
-            </p>
+            <p className="settings-footnote">填写企业微信群机器人 Webhook 中 key= 后的 Hook ID，无需填写完整地址。</p>
             {groups.map(({ key, label }) => (
                 <label className="chat-notification-field" key={key}>
                     <span>{label}</span>
@@ -186,10 +136,10 @@ export default function ChatNotifications() {
                         onChange={(event) => setDraft((value) => ({ ...value, [key]: event.target.value }))}
                         disabled={loading || saving || !saved}
                         required={enabled}
-                        pattern={provider === "WECOM_ROBOT" ? "[A-Za-z0-9_\\-]{10,200}" : undefined}
-                        maxLength={provider === "WECOM_ROBOT" ? 200 : 128}
+                        pattern={"[A-Za-z0-9_\\-]{10,200}"}
+                        maxLength={200}
                         autoComplete="off"
-                        placeholder={provider === "WECOM_ROBOT" ? "群机器人 Hook ID" : "雅式群 ID"}
+                        placeholder="群机器人 Hook ID"
                     />
                 </label>
             ))}
