@@ -10,15 +10,20 @@ using Microsoft.Extensions.Options;
 namespace AI.Customer.Service.Infrastructure.Adapters;
 
 /// <summary>
-/// 官方企微、雅式及邮件网关的独立协议适配，通知开关只读取共享持久配置。
+/// 企业微信机器人及邮件网关适配；发送前同时检查部署总开关和持久通知开关。
 /// </summary>
 public sealed class NotificationHttpAdapter(HttpClient http, IOptions<NotificationOptions> options,
-    IConfigurationRepository configuration, IReceptionRepository reception, ISecretCipher cipher) : INotificationPort
+    IConfigurationRepository configuration, IReceptionRepository reception) : INotificationPort
 {
+    /// <summary>
+    /// 返回部署总开关；缺少配置时默认关闭所有外发。
+    /// </summary>
+    public bool Enabled => options.Value.Enabled;
+
     /// <summary>
     /// 启用按组织持久通知配置筛选任务，未启用组织不领取邮件和群通知任务。
     /// </summary>
-    public bool UseConfiguredChatGroups => true;
+    public bool UseConfiguredChatGroups => Enabled;
 
     /// <summary>
     /// 根据邮件网关地址和审计转发配置返回可投递的 EMAIL、EMAIL_REPLY 及 EVENT 类型。
@@ -27,6 +32,7 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
     {
         get
         {
+            if (!Enabled) return [];
             var kinds = new List<string>();
             if (!string.IsNullOrWhiteSpace(options.Value.Endpoint)) kinds.AddRange(["EMAIL", "EMAIL_REPLY"]);
             if (options.Value.EventsEnabled && !string.IsNullOrWhiteSpace(options.Value.EventsEndpoint)) kinds.Add("EVENT");
@@ -39,6 +45,7 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
     /// </summary>
     public async Task SendAsync(ReliableTask task, CancellationToken ct)
     {
+        if (!Enabled) throw new NotificationDeliveryException("CONFIG_DISABLED", true);
         if (task.Kind == "EVENT")
         {
             if (!SupportedKinds.Contains("EVENT")) throw new NotificationDeliveryException("CONFIG_DISABLED", true);
@@ -58,7 +65,7 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
         {
             try { snapshot = JsonSerializer.Deserialize<HandoffNotificationSnapshot>(task.Payload, JsonDefaults.Options)!; }
             catch (JsonException) { throw new NotificationDeliveryException("SNAPSHOT_INVALID", false); }
-            if (snapshot is null || snapshot.Provider != settings.ActiveProvider)
+            if (snapshot is null || snapshot.Provider != "WECOM_ROBOT")
                 throw new NotificationDeliveryException("CONFIG_PROVIDER_MISMATCH", false);
         }
         else
@@ -66,34 +73,13 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
             var episode = await reception.EpisodeAsync(task.Scope, task.EpisodeId, ct)
                 ?? throw new NotificationDeliveryException("EPISODE_MISSING", false);
             var category = ChatNotificationConfiguration.GroupKey(episode.Category);
-            snapshot = new(settings.ActiveProvider, category, settings.ChatGroup.GetValueOrDefault(category), settings.BaseUrl,
-                settings.PublicBaseUrl, episode.RequestedAt, null, null, null);
+            snapshot = new("WECOM_ROBOT", category, settings.PublicBaseUrl, episode.RequestedAt, null, null, null);
         }
         var text = HandoffNotificationText.Render(task, snapshot);
-        if (snapshot.Provider == "WECOM_ROBOT")
-        {
-            if (!settings.ChatGroup.TryGetValue(snapshot.NotificationCategory, out var hook) || !Regex.IsMatch(hook, "\\A[A-Za-z0-9_-]{10,200}\\z"))
-                throw new NotificationDeliveryException("CONFIG_WECOM_HOOK_ID_INVALID", false);
-            await PostAsync(task, new Uri("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Uri.EscapeDataString(hook)),
-                new { msgtype = "text", text = new { content = text } }, "WECOM_ROBOT", null, ct);
-        }
-        else if (snapshot.Provider == "ADSALE")
-        {
-            if (snapshot.BaseUrl != "https://hub.adsaleinfo.com/open-api" || string.IsNullOrWhiteSpace(snapshot.ChatId))
-                throw new NotificationDeliveryException("CONFIG_ADSALE_ROUTE_INVALID", false);
-            if (settings.ApiTokenCiphertext is null) throw new NotificationDeliveryException("CONFIG_TOKEN_MISSING", false);
-            string token;
-            try { token = cipher.Unprotect(settings.ApiTokenCiphertext); }
-            catch (BusinessException) { throw new NotificationDeliveryException("CONFIG_SECRET_INVALID", false); }
-            await PostAsync(task, new Uri(snapshot.BaseUrl + "/messages/send"), new
-            {
-                recipient_type = "group",
-                chat_id = snapshot.ChatId,
-                msg_type = "text",
-                content = new { content = text }
-            }, "ADSALE", token, ct);
-        }
-        else throw new NotificationDeliveryException("CONFIG_PROVIDER_INVALID", false);
+        if (!settings.ChatGroup.TryGetValue(snapshot.NotificationCategory, out var hook) || !Regex.IsMatch(hook, "\\A[A-Za-z0-9_-]{10,200}\\z"))
+            throw new NotificationDeliveryException("CONFIG_WECOM_HOOK_ID_INVALID", false);
+        await PostAsync(task, new Uri("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Uri.EscapeDataString(hook)),
+            new { msgtype = "text", text = new { content = text } }, "WECOM_ROBOT", null, ct);
     }
 
     /// <summary>
@@ -124,48 +110,21 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
         request.Headers.TryAddWithoutValidation("Idempotency-Key", task.EventKey);
         request.Headers.TryAddWithoutValidation("X-Trace-Id", task.TraceId);
         if (!string.IsNullOrEmpty(authorization))
-            request.Headers.TryAddWithoutValidation(provider == "ADSALE" ? "X-API-Key" : "Authorization", authorization);
+            request.Headers.TryAddWithoutValidation("Authorization", authorization);
         request.Content = JsonContent.Create(payload, options: JsonDefaults.Options);
         using var response = await http.SendAsync(request, ct);
-        JsonElement receipt = default;
-        if (provider == "ADSALE")
-        {
-            // 即使供应商拒绝，也只保留合法 request_id 供人工对账，不持久化响应正文。
-            try { receipt = await response.Content.ReadFromJsonAsync<JsonElement>(JsonDefaults.Options, ct); }
-            catch (JsonException) when (!response.IsSuccessStatusCode) { }
-            catch (JsonException) { throw new NotificationDeliveryException("ADSALE_RESPONSE_INVALID", false); }
-            task.ProviderRequestId = receipt.ValueKind == JsonValueKind.Object ? RequestId(receipt) : null;
-        }
         if (!response.IsSuccessStatusCode)
-            throw new NotificationDeliveryException(provider + "_HTTP_REJECTED", provider != "ADSALE" || (int)response.StatusCode is 408 or 502 or 503);
-        if (provider != "ADSALE")
-        {
-            try { receipt = await response.Content.ReadFromJsonAsync<JsonElement>(JsonDefaults.Options, ct); }
-            catch (JsonException) { throw new NotificationDeliveryException(provider + "_RESPONSE_INVALID", true); }
-        }
+            throw new NotificationDeliveryException(provider + "_HTTP_REJECTED", true);
+        JsonElement receipt;
+        try { receipt = await response.Content.ReadFromJsonAsync<JsonElement>(JsonDefaults.Options, ct); }
+        catch (JsonException) { throw new NotificationDeliveryException(provider + "_RESPONSE_INVALID", true); }
         if (receipt.ValueKind != JsonValueKind.Object) throw new NotificationDeliveryException(provider + "_RESPONSE_INVALID", false);
-        if (provider == "ADSALE")
-        {
-            if (task.ProviderRequestId is null || !receipt.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True)
-                throw new NotificationDeliveryException("ADSALE_RECEIPT_REJECTED", false);
-        }
-        else if (provider == "WECOM_ROBOT")
+        if (provider == "WECOM_ROBOT")
         {
             if (!receipt.TryGetProperty("errcode", out var code) || code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var number) || number != 0)
                 throw new NotificationDeliveryException("WECOM_NOT_ACCEPTED", true);
         }
         else if (!receipt.TryGetProperty("accepted", out var accepted) || accepted.ValueKind != JsonValueKind.True)
             throw new NotificationDeliveryException("GATEWAY_NOT_ACCEPTED", true);
-    }
-
-    /// <summary>
-    /// 仅保留安全格式的 request_id，忽略响应中的其它供应商信息。
-    /// </summary>
-    private static string? RequestId(JsonElement value)
-    {
-        if (!value.TryGetProperty("request_id", out var id) && value.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
-            data.TryGetProperty("request_id", out id);
-        var text = id.ValueKind == JsonValueKind.String ? id.GetString() : null;
-        return text is not null && Regex.IsMatch(text, "\\A[A-Za-z0-9._:-]{1,128}\\z") ? text : null;
     }
 }
