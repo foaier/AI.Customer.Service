@@ -56,12 +56,12 @@ public sealed class Followup : ConversationAggregate
     public string? AssignedTo { get; set; }
 
     /// <summary>
-    /// 首次提交 UTC 时间。
+    /// 首次提交本地时间。
     /// </summary>
     public DateTime SubmittedAt { get; set; }
 
     /// <summary>
-    /// 首次认领 UTC 时间。
+    /// 首次认领本地时间。
     /// </summary>
     public DateTime? ClaimedAt { get; set; }
 }
