@@ -52,9 +52,8 @@ try {
     let chat = {
         version: 0,
         enabled: false,
-        activeProvider: "WECOM_ROBOT",
+        deploymentEnabled: true,
         publicBaseUrl: "",
-        apiTokenConfigured: false,
         chatGroup: {},
     };
     let configMissing = false;
@@ -88,101 +87,97 @@ try {
     });
     let heldHistory;
     let holdHistory = false;
-    await page.route((url) => url.pathname.startsWith("/api/"), async (route) => {
-        const url = new URL(route.request().url());
-        const path = url.pathname;
-        let data;
-        let status = 200;
-        if (path === "/api/assistant/config/list")
-            data = ["a", "b"].map((id) => ({
-                id: `assistant-${id}`,
-                name: `助手${id}`,
-            }));
-        else if (path.endsWith("/agents/queue")) {
-            queueReads++;
-            data = { episodes: url.searchParams.get("assistantConfigId") === "assistant-b" ? [] : episodes };
-        } else if (path.endsWith("/availability")) data = { status: "AWAY", version: 0 };
-        else if (path.endsWith("/inbox/summary")) data = summary();
-        else if (path.endsWith("/messages")) {
-            const id = path.split("/").at(-2);
-            messageReads.push(id);
-            data = {
-                messages: [
-                    {
-                        messageId: `message-${id}`,
-                        seq: 1,
-                        senderRole: "VISITOR",
-                        content: `${id} 最新留言`,
-                        createdAt: new Date().toISOString(),
-                    },
-                ],
-            };
-        } else if (path.endsWith("/history")) {
-            if (holdHistory && path.includes("/read/")) {
-                heldHistory = route;
-                return;
-            }
-            data = [];
-        } else if (path.endsWith("/receipts")) {
-            receipts.push(route.request().postDataJSON());
-            data = {};
-        } else if (path.endsWith("/configuration/chat-notifications")) {
-            if (configMissing) {
-                status = 404;
-                data = { message: "未初始化" };
-            } else if (route.request().method() === "PUT") {
-                puts++;
-                const body = route.request().postDataJSON();
-                assert.deepEqual(
-                    Object.keys(body)
-                        .filter((key) => key !== "apiToken")
-                        .sort(),
-                    ["activeProvider", "chatGroup", "clearApiToken", "enabled", "publicBaseUrl", "version"],
-                );
-                if (conflict) {
-                    status = 409;
-                    data = { message: "群通知配置版本已变化，请重新加载" };
-                } else {
-                    const { apiToken, clearApiToken, ...fields } = body;
-                    chat = {
-                        ...chat,
-                        ...fields,
-                        apiTokenConfigured: clearApiToken ? false : Boolean(apiToken) || chat.apiTokenConfigured,
-                        version: chat.version + 1,
-                    };
-                    data = chat;
+    await page.route(
+        (url) => url.pathname.startsWith("/api/"),
+        async (route) => {
+            const url = new URL(route.request().url());
+            const path = url.pathname;
+            let data;
+            let status = 200;
+            if (path === "/api/assistant/config/list")
+                data = ["a", "b"].map((id) => ({
+                    id: `assistant-${id}`,
+                    name: `助手${id}`,
+                }));
+            else if (path.endsWith("/agents/queue")) {
+                queueReads++;
+                data = { episodes: url.searchParams.get("assistantConfigId") === "assistant-b" ? [] : episodes };
+            } else if (path.endsWith("/availability")) data = { status: "AWAY", version: 0 };
+            else if (path.endsWith("/inbox/summary")) data = summary();
+            else if (path.endsWith("/messages")) {
+                const id = path.split("/").at(-2);
+                messageReads.push(id);
+                data = {
+                    messages: [
+                        {
+                            messageId: `message-${id}`,
+                            seq: 1,
+                            senderRole: "VISITOR",
+                            content: `${id} 最新留言`,
+                            createdAt: new Date().toISOString(),
+                        },
+                    ],
+                };
+            } else if (path.endsWith("/history")) {
+                if (holdHistory && path.includes("/read/")) {
+                    heldHistory = route;
+                    return;
                 }
-            } else data = chat;
-        } else if (path.endsWith("/configuration/calendar"))
-            data = {
-                version: 0,
-                calendarVersion: "v1",
-                zone: "Asia/Shanghai",
-                opens: "09:00",
-                closes: "18:00",
-                overrides: {},
-            };
-        else if (path.endsWith("/configuration")) data = { version: 1, groups, routes: [] };
-        else if (path.endsWith("/agents/followups"))
-            data = [
-                {
-                    scope: { conversationId: "seen" },
-                    episodeId: "seen",
-                    ticketId: "已查看工单",
-                    state: "OPEN",
-                    hasUnseen: false,
-                },
-                {
-                    scope: { conversationId: "fresh" },
-                    episodeId: "fresh",
-                    ticketId: "新留言工单",
-                    state: "OPEN",
-                    hasUnseen: true,
-                },
-            ];
-        else throw new Error(`未预期接口 ${path}`);
-        await route.fulfill({ status, json: status === 200 ? { code: "OK", data } : data });
-    });
+                data = [];
+            } else if (path.endsWith("/receipts")) {
+                receipts.push(route.request().postDataJSON());
+                data = {};
+            } else if (path.endsWith("/configuration/chat-notifications")) {
+                if (configMissing) {
+                    status = 404;
+                    data = { message: "未初始化" };
+                } else if (route.request().method() === "PUT") {
+                    puts++;
+                    const body = route.request().postDataJSON();
+                    assert.deepEqual(Object.keys(body).sort(), ["chatGroup", "enabled", "publicBaseUrl", "version"]);
+                    if (conflict) {
+                        status = 409;
+                        data = { message: "群通知配置版本已变化，请重新加载" };
+                    } else {
+                        chat = {
+                            ...chat,
+                            ...body,
+                            version: chat.version + 1,
+                        };
+                        data = chat;
+                    }
+                } else data = chat;
+            } else if (path.endsWith("/configuration/calendar"))
+                data = {
+                    version: 0,
+                    calendarVersion: "v1",
+                    zone: "Asia/Shanghai",
+                    opens: "09:00",
+                    closes: "18:00",
+                    overrides: {},
+                };
+            else if (path.endsWith("/configuration")) data = { version: 1, groups, routes: [] };
+            else if (path.endsWith("/agents/followups"))
+                data = [
+                    {
+                        scope: { conversationId: "seen" },
+                        episodeId: "seen",
+                        ticketId: "已查看工单",
+                        state: "OPEN",
+                        hasUnseen: false,
+                    },
+                    {
+                        scope: { conversationId: "fresh" },
+                        episodeId: "fresh",
+                        ticketId: "新留言工单",
+                        state: "OPEN",
+                        hasUnseen: true,
+                    },
+                ];
+            else throw new Error(`未预期接口 ${path}`);
+            await route.fulfill({ status, json: status === 200 ? { code: "OK", data } : data });
+        },
+    );
 
     await page.goto(base + "/b/inbox");
     await expect(page.locator(".queue-item").first()).toContainText("访客-unread");
@@ -234,19 +229,21 @@ try {
     await reloadResponse;
     await expect(form.getByRole("button", { name: "重新读取" })).toBeEnabled();
     await expect(form.getByLabel("财务客服", { exact: true })).toHaveValue("finance-hook-123");
-    await form.getByLabel("启用通知", { exact: true }).check();
+    await expect(form.getByLabel("启用消息推送", { exact: true })).not.toBeChecked();
+    await expect(form.getByRole("combobox", { name: "通知通道" })).toHaveCount(0);
+    await expect(form.getByLabel(/API Token/)).toHaveCount(0);
+    await form.getByLabel("启用消息推送", { exact: true }).check();
     await form.getByLabel("客服站点地址", { exact: true }).fill("https://support.example.com");
-    await form.getByLabel("通知通道", { exact: true }).selectOption("ADSALE");
-    await form.getByLabel("API Token（未配置）", { exact: true }).fill("browser-test-secret");
     await form.getByRole("button", { name: "保存群通知" }).click();
-    await expect(form.getByLabel("API Token（已配置）", { exact: true })).toHaveValue("");
+    await expect(form.getByRole("button", { name: "保存群通知" })).toBeDisabled();
     assert.equal(chat.enabled, true);
-    assert.equal(chat.activeProvider, "ADSALE");
-    assert.equal(chat.apiToken, undefined);
-    await form.getByLabel("启用通知", { exact: true }).uncheck();
-    await form.getByLabel("清除已保存令牌", { exact: true }).check();
+    await form.getByLabel("启用消息推送", { exact: true }).uncheck();
     await form.getByRole("button", { name: "保存群通知" }).click();
-    await expect(form.getByLabel("API Token（未配置）", { exact: true })).toHaveValue("");
+    await expect(form.getByRole("button", { name: "保存群通知" })).toBeDisabled();
+    assert.equal(chat.enabled, false);
+    chat.deploymentEnabled = false;
+    await form.getByRole("button", { name: "重新读取" }).click();
+    await expect(form.getByText("服务器尚未启用消息推送。可以保存配置，启用后才会发送。")).toBeVisible();
     conflict = true;
     await form.getByLabel("财务客服", { exact: true }).fill("finance-hook-new");
     await form.getByRole("button", { name: "保存群通知" }).click();
@@ -265,7 +262,7 @@ try {
     episodes[0].status = "REQUESTED";
     await page.goto(base + "/b/inbox?assistantConfigId=assistant-a&conversationId=read");
     await expect(page.locator(".conversation-panel").getByRole("button", { name: "认领并查看" })).toBeVisible();
-    console.log("PASS 通知开关、雅式令牌保存/清除、深链接定位且不自动认领");
+    console.log("PASS 企微推送开关、部署关闭提示、深链接定位且不自动认领");
     assert.deepEqual(errors, []);
     console.log("PASS 留言未查看优先；无浏览器运行错误");
 } finally {
