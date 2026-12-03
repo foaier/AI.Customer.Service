@@ -2,6 +2,8 @@
 
 配置按 `appsettings.json`、环境对应 appsettings、本机 `appsettings.Local.json`、环境变量依次覆盖。环境变量以双下划线表示层级，例如 `Model__ApiKey`。所有密钥只在服务端注入，不进入前端配置、日志或数据库任务。
 
+业务时间使用服务器本地时间，等同于 `DateTime.Now`；数据库保存本地时分秒，接口、实时消息和导出携带本地时区偏移。Docker 默认 `TZ=Asia/Shanghai`，其他部署跟随操作系统时区。营业日历的 `Zone` 仅决定营业时段，计算出的期限仍使用服务器本地时间。
+
 ## 认证和助手
 
 | 键                            | 默认值 / 范围                      | 作用域和缺省行为                                           |
@@ -58,7 +60,7 @@ API 和 WebSocket 均验证 issuer、audience、签名和 exp，时钟容差为 
 | `CustomerService:ProposalTtlMinutes`       | 10 分钟；1—1440                     | 建议卡有效期，查询和确认时核验             |
 | `CustomerService:SurveyTtlMinutes`         | 30 分钟；1—1440                     | 未答调查有效期，过期不计为满意             |
 | `CustomerService:Calendar:CalendarVersion` | `cn-office-v1`；非空 ≤64 字符       | 部署缺省日历业务版本；修改规则必须升级版本 |
-| `CustomerService:Calendar:Zone`            | `Asia/Shanghai`；合法系统/IANA 时区 | 解释本地营业时间，期限保存为 UTC       |
+| `CustomerService:Calendar:Zone`            | `Asia/Shanghai`；合法系统/IANA 时区 | 解释本地营业时间，期限保存为本地时间       |
 | `CustomerService:Calendar:Opens`           | `10:00`；HH:mm 或 HH:mm:ss          | 含开始边界，同日必须早于 closes            |
 | `CustomerService:Calendar:Closes`          | `17:00`；HH:mm 或 HH:mm:ss          | 不含结束边界，不支持跨日营业区间           |
 | `CustomerService:Calendar:Overrides`       | 空字典；最多 1000 项，ISO日期→布尔  | 日期覆盖优先，未覆盖时周一至周五营业       |
@@ -89,6 +91,7 @@ MySQL 使用官方 EF Provider，建议 UTF8MB4 和区分大小写的标识符�
 
 | 键                             | 默认值 / 范围                 | 作用域和缺省行为                                  |
 | ------------------------------ | ----------------------------- | ------------------------------------------------- |
+| `Notifications:Enabled`        | false；布尔                   | 消息推送总开关；关闭时跳过新企微通知登记及所有外发任务领取、发送 |
 | `Notifications:Endpoint`       | 空；受控 HTTP(S) 网关         | 通知和最终邮件；空地址不发送                      |
 | `Notifications:Authorization`  | 空；可选服务间认证头          | 网关认证，不写入任务或日志                        |
 | `Notifications:EventsEnabled`  | false；布尔                   | 可选 EVENT 审计转发；不影响本地接待               |
@@ -100,6 +103,8 @@ EMAIL 为建工单通知，payload 含 ticketId/conversationId，由网关根据
 
 企微仅允许 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send`，必须返回 `errcode=0`；官方机器人不保证事件键去重，可能重复提醒。需要严格去重时使用自有持久幂等网关。任务最多自动尝试 5 次，DEAD 需工作台人工恢复；关闭通道只暂停发送，不丢任务。
 
-持久通知配置的 `enabled` 统一控制 EMAIL、EMAIL_REPLY、INTERNAL、HANDOFF_NOTIFY，替代旧部署开关。
+设置页的“启用消息推送”保存到 `/api/customer-service/configuration/chat-notifications` 的 `enabled` 字段，默认关闭。只有部署 `Notifications:Enabled=true` 且持久配置 `enabled=true` 时，才登记新转人工企微通知并发送 EMAIL、EMAIL_REPLY、INTERNAL、HANDOFF_NOTIFY。两个开关任一关闭，已有投递任务暂停且不消耗重试次数；关闭期间不补建转人工通知，重新启用后仅继续已有任务。EVENT 转发同时受部署总开关和 `EventsEnabled` 控制；本地业务审计与系统故障转人工照常处理。
+
+配置接口只接收 `version`、`enabled`、`publicBaseUrl` 和四类 `chatGroup`；响应额外返回只读的 `deploymentEnabled`，供设置页提示服务器是否开放推送。群通道固定使用企业微信机器人。
 
 助手定义支持 `AllowAnonymous`、`ExternalIdentityRequired`，默认均为 false。前者允许匿名创建，后者在新会话创建时冻结 AI 聊天前外部身份绑定要求；已有会话保持原策略。公开助手 ID 必须唯一。
