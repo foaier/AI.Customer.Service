@@ -18,7 +18,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="access"> 当前成员准入。 </param>
 /// <param name="journal"> 不可变回执和可靠任务。 </param>
 /// <param name="tasks"> 投递状态端口。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 public sealed class FollowupService(IFollowupRepository repository, IReceptionRepository reception, WaitingService waitingService,
     IUnitOfWork transactions, AccessService access, CommandJournal journal, ITaskRepository tasks, TimeProvider clock)
 {
@@ -57,7 +59,7 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
             form.Fingerprint = fingerprint;
             form.ContactName = command.ContactName;
             form.Content = command.Content;
-            form.SubmittedAt = clock.GetUtcNow().UtcDateTime;
+            form.SubmittedAt = clock.GetLocalNow().LocalDateTime;
             repository.Add(form);
             return FormView(form, true);
         }, ct);
@@ -135,7 +137,7 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
                 receipt = ConversationRuntime.Bind<FollowupReceipt>(scope, form.PrincipalId, Guard.Id("seen"));
                 receipt.EpisodeId = episodeId;
                 receipt.SeenBy = actor.AccountId;
-                receipt.SeenAt = clock.GetUtcNow().UtcDateTime;
+                receipt.SeenAt = clock.GetLocalNow().LocalDateTime;
                 repository.AddReceipt(receipt);
             }
             return new { ticketId = form.TicketId, kind = "SEEN", seenAt = receipt.SeenAt };
@@ -161,7 +163,7 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
             }
             form.State = "CLAIMED";
             form.AssignedTo = actor.AccountId;
-            form.ClaimedAt = clock.GetUtcNow().UtcDateTime;
+            form.ClaimedAt = clock.GetLocalNow().LocalDateTime;
             form.Version++;
             return journal.Save(scope, actor, form.PrincipalId, action, command.RequestId, command,
                 new { form.TicketId, form.State, form.Version, form.AssignedTo, replayed = false });
@@ -212,7 +214,7 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
             response.ActorId = actor.AccountId;
             response.Subject = command.Subject;
             response.Content = command.Content;
-            response.CreatedAt = clock.GetUtcNow().UtcDateTime;
+            response.CreatedAt = clock.GetLocalNow().LocalDateTime;
             response.Version = 2;
             repository.AddResponse(response);
             await journal.EnqueueAsync(scope, form.PrincipalId, episodeId, "EMAIL_REPLY", "reply:" + form.TicketId,
@@ -248,7 +250,7 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
             }
             else
             {
-                DeliveryRules.Retry(task, actor, clock.GetUtcNow().UtcDateTime);
+                DeliveryRules.Retry(task, actor, clock.GetLocalNow().LocalDateTime);
             }
             response.State = task.State;
             response.Version++;
