@@ -11,7 +11,7 @@ public sealed class Availability : Aggregate
     public AvailabilityStatus Status { get; set; } = AvailabilityStatus.OFFLINE;
 
     /// <summary>
-    /// ONLINE 心跳 UTC 截止，旧代次不能续约
+    /// ONLINE 心跳本地时间截止，旧代次不能续约
     /// </summary>
     public DateTime? ExpiresAt { get; set; }
 }
