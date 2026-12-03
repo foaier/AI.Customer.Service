@@ -22,7 +22,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="transactions"> 短事务。 </param>
 /// <param name="logger"> 结构化日志。 </param>
 /// <param name="configuration"> 组织客服营业日历。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 public sealed class ChatService(ConversationRuntime runtime, IConversationRepository conversations, IChatModel model,
     HandoffService handoff, SurveyService surveys, CommandJournal journal, IUnitOfWork transactions, ILogger<ChatService> logger,
     IConfigurationRepository configuration, TimeProvider clock)
@@ -145,7 +147,7 @@ public sealed class ChatService(ConversationRuntime runtime, IConversationReposi
     {
         var category = await handoff.PrepareAsync(scope, ct);
         var calendar = await configuration.CalendarAsync(ct) ?? new CalendarPolicy();
-        var window = calendar.Evaluate(clock.GetUtcNow().UtcDateTime);
+        var window = calendar.Evaluate(clock.GetLocalNow().LocalDateTime);
         var offline = !window.Open;
         return new("card", new
         {
