@@ -20,8 +20,12 @@ public sealed record TimingMetric(long Count, double SecondsSum);
 /// <summary>
 /// 跨 owner 的一致性只读快照，全部值为窗口或当前存量 gauge。
 /// </summary>
-/// <param name="From"> 最近 24 小时窗口的 UTC 起点，包含。 </param>
-/// <param name="Through"> 快照 UTC 终点，不包含。 </param>
+/// <param name="From">
+/// 最近 24 小时窗口的本地时间起点，包含。
+/// </param>
+/// <param name="Through">
+/// 快照本地时间终点，不包含。
+/// </param>
 /// <param name="Reception"> 客服 owner 的聚合。 </param>
 /// <param name="Surveys"> Conversation owner 按打开时间统计的调查当前状态。 </param>
 public sealed record MetricsSnapshot(DateTime From, DateTime Through, ReceptionMetrics Reception, IReadOnlyDictionary<string, long> Surveys);
