@@ -16,7 +16,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="notification"> 出站协议端口。 </param>
 /// <param name="handoff"> 系统转人工应用端口。 </param>
 /// <param name="conversations"> 系统故障来源轮次核验。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 /// <param name="logger"> 不记录载荷的结构化日志。 </param>
 public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupRepository followups, IUnitOfWork transactions,
     INotificationPort notification, HandoffService handoff, IConversationRepository conversations, TimeProvider clock, ILogger<ReliableTaskProcessor> logger)
@@ -26,8 +28,8 @@ public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupReposi
     /// </summary>
     public async Task RunOnceAsync(CancellationToken ct)
     {
-        var kinds = notification.SupportedKinds.Append("SYSTEM_HANDOFF").ToArray();
-        var due = await tasks.DueAsync(kinds, clock.GetUtcNow().UtcDateTime, 100, ct, notification.UseConfiguredChatGroups);
+        var kinds = notification.Enabled ? notification.SupportedKinds.Append("SYSTEM_HANDOFF").ToArray() : ["SYSTEM_HANDOFF"];
+        var due = await tasks.DueAsync(kinds, clock.GetLocalNow().LocalDateTime, 100, ct, notification.Enabled && notification.UseConfiguredChatGroups);
         foreach (var candidate in due)
         {
             var lease = await ClaimAsync(candidate, ct);
@@ -70,7 +72,7 @@ public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupReposi
             {
                 throw BusinessException.Conflict("只有本会话最终失败的系统任务可重试");
             }
-            DeliveryRules.Retry(value, actor, clock.GetUtcNow().UtcDateTime);
+            DeliveryRules.Retry(value, actor, clock.GetLocalNow().LocalDateTime);
             return new { value.EventKey, value.State, value.Version };
         }, ct);
 
@@ -81,7 +83,7 @@ public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupReposi
         transactions.ExecuteAsync<ReliableTask?>(async () =>
         {
             var value = await tasks.FindAsync(candidate.EventKey, ct);
-            var now = clock.GetUtcNow().UtcDateTime;
+            var now = clock.GetLocalNow().LocalDateTime;
             if (value is null || !(value.State == DeliveryState.PENDING && value.DueAt <= now || value.State == DeliveryState.CLAIMED && value.LeaseUntil <= now))
             {
                 return null;
@@ -128,7 +130,7 @@ public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupReposi
             value.ProviderRequestId = lease.ProviderRequestId;
             value.LeaseId = null;
             value.LeaseUntil = null;
-            value.DueAt = clock.GetUtcNow().UtcDateTime.AddSeconds(Math.Min(60, 5 * Math.Pow(2, value.Attempts - 1)));
+            value.DueAt = clock.GetLocalNow().LocalDateTime.AddSeconds(Math.Min(60, 5 * Math.Pow(2, value.Attempts - 1)));
             value.Version++;
             await SyncResponseAsync(value, ct);
             return true;
