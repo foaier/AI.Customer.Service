@@ -19,7 +19,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="handoff"> 客服申请应用端口。 </param>
 /// <param name="transactions"> 共享事务。 </param>
 /// <param name="journal"> 稳定回执。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 /// <param name="options"> 调查有效期 </param>
 /// <param name="reception"> 客服历史覆盖核验，不以当前 AI owner 代替从未转人工的事实 </param>
 public sealed class SurveyService(ISurveyRepository repository, IConversationRepository conversations, ConversationRuntime runtime,
@@ -50,8 +52,8 @@ public sealed class SurveyService(ISurveyRepository repository, IConversationRep
             survey.SourceTurnId = history[^1].Id;
             survey.Evidence = evidence;
             survey.Epoch = conversation.Epoch;
-            survey.OpenedAt = clock.GetUtcNow().UtcDateTime;
-            survey.ExpiresAt = clock.GetUtcNow().UtcDateTime.AddMinutes(options.Value.SurveyTtlMinutes);
+            survey.OpenedAt = clock.GetLocalNow().LocalDateTime;
+            survey.ExpiresAt = clock.GetLocalNow().LocalDateTime.AddMinutes(options.Value.SurveyTtlMinutes);
             await RecordEvidenceInTransactionAsync(scope, history[^1], evidence.Split(':')[0], null, "explicit-resolution-evidence-v4", ct);
             repository.Add(survey);
             return survey;
@@ -70,7 +72,7 @@ public sealed class SurveyService(ISurveyRepository repository, IConversationRep
             {
                 return null;
             }
-            if (value is not null && value.Status == SurveyStatus.OPEN && value.ExpiresAt <= clock.GetUtcNow().UtcDateTime)
+            if (value is not null && value.Status == SurveyStatus.OPEN && value.ExpiresAt <= clock.GetLocalNow().LocalDateTime)
             {
                 value.Status = SurveyStatus.EXPIRED;
                 value.Version++;
@@ -97,13 +99,13 @@ public sealed class SurveyService(ISurveyRepository repository, IConversationRep
             }
             Guard.Version(command.ExpectedVersion, survey.Version);
             await RequireCurrentAsync(scope, survey, ct);
-            if (survey.Status != SurveyStatus.OPEN || survey.ExpiresAt <= clock.GetUtcNow().UtcDateTime)
+            if (survey.Status != SurveyStatus.OPEN || survey.ExpiresAt <= clock.GetLocalNow().LocalDateTime)
             {
                 throw BusinessException.Conflict("调查已回答或过期");
             }
             survey.Status = command.Answer;
             survey.HandoffChoice = command.Answer == SurveyStatus.DISSATISFIED ? HandoffChoice.PENDING : HandoffChoice.NOT_APPLICABLE;
-            survey.RespondedAt = clock.GetUtcNow().UtcDateTime;
+            survey.RespondedAt = clock.GetLocalNow().LocalDateTime;
             survey.Version++;
             return journal.Save(scope, actor, survey.PrincipalId, "SURVEY_ANSWER", request, command, View(survey));
         }, ct);
@@ -149,7 +151,7 @@ public sealed class SurveyService(ISurveyRepository repository, IConversationRep
         transactions.ExecuteAsync(async () =>
         {
             var value = await RequireAsync(scope, id, ct);
-            value.DisplayedAt ??= clock.GetUtcNow().UtcDateTime;
+            value.DisplayedAt ??= clock.GetLocalNow().LocalDateTime;
             return View(value);
         }, ct);
 
@@ -205,7 +207,7 @@ public sealed class SurveyService(ISurveyRepository repository, IConversationRep
         evidence.Confidence = confidence;
         evidence.Policy = policy;
         evidence.Fingerprint = fingerprint;
-        evidence.CreatedAt = clock.GetUtcNow().UtcDateTime;
+        evidence.CreatedAt = clock.GetLocalNow().LocalDateTime;
         evidence.TraceId = turn.TraceId;
         repository.AddEvidence(evidence);
         return evidence;
