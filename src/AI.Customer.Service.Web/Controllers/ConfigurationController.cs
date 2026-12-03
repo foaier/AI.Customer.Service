@@ -12,11 +12,15 @@ namespace AI.Customer.Service.Web.Controllers;
 /// 组织分组、正式日历及外部候选目录 HTTP Adapter。
 /// </summary>
 /// <param name="request"> 组织设置权限 </param>
-/// <param name="configuration"> 本地配置应用端口 </param>
+/// <param name="configuration">
+/// 本地配置应用端口
+/// </param>
 /// <param name="accounts"> 外部账号只读目录 </param>
 /// <param name="model"> 语义分类协议端口 </param>
 /// <param name="access"> 可信助手范围 </param>
-/// <param name="notifications"> 持久通知配置和密钥保留规则 </param>
+/// <param name="notifications">
+/// 企业微信推送开关与群配置。
+/// </param>
 public sealed class ConfigurationController(RequestAccess request, ConfigurationService configuration,
     IAccountDirectory accounts, IChatModel model, AccessService access, ChatNotificationService notifications) : CustomerServiceControllerBase(request)
 {
@@ -41,25 +45,25 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     }
 
     /// <summary>
-    /// 组织管理员读取群路由及安全配置投影，令牌仅返回是否已配置。
+    /// 组织管理员读取消息推送开关和企微群配置。
     /// </summary>
     [HttpGet("configuration/chat-notifications")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<object> ChatNotification(CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(ChatNotificationService.View(await notifications.GetAsync(Actor, ct)));
+        return Success(notifications.View(await notifications.GetAsync(Actor, ct)));
     }
 
     /// <summary>
-    /// 按版本更新群路由、持久开关和供应商设置，令牌省略保留。
+    /// 按版本更新消息推送开关、客服站点和企微群映射。
     /// </summary>
     [HttpPut("configuration/chat-notifications")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<object> SaveChatNotification(ChatNotificationCommand command, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(ChatNotificationService.View(await notifications.SaveAsync(Actor, command, ct)));
+        return Success(notifications.View(await notifications.SaveAsync(Actor, command, ct)));
     }
 
     /// <summary>
@@ -126,7 +130,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> PreviewCalendar(CalendarPreview command, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(ConfigurationService.ToCalendar(command.Calendar).Evaluate(command.At.UtcDateTime));
+        return Success(ConfigurationService.ToCalendar(command.Calendar).Evaluate(command.At.LocalDateTime));
     }
 
     /// <summary>
