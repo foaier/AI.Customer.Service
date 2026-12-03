@@ -18,7 +18,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="runtime"> Conversation 回复权端口。 </param>
 /// <param name="access"> 当前成员权限。 </param>
 /// <param name="journal"> 回执及审计事实。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 /// <param name="options"> 同组织容量。 </param>
 public sealed class ReceptionService(IReceptionRepository repository, IConfigurationRepository configuration, IUnitOfWork transactions,
     ConversationRuntime runtime, AccessService access, CommandJournal journal, TimeProvider clock, IOptions<CustomerServiceOptions> options)
@@ -95,7 +97,7 @@ public sealed class ReceptionService(IReceptionRepository repository, IConfigura
             }
             episode.Status = next;
             episode.AgentId = actor.AccountId;
-            episode.ClaimedAt = clock.GetUtcNow().UtcDateTime;
+            episode.ClaimedAt = clock.GetLocalNow().LocalDateTime;
             episode.Version++;
             return await SaveAsync(actor, episode, "CLAIM", command.RequestId, command, ct);
         }, ct);
@@ -128,7 +130,7 @@ public sealed class ReceptionService(IReceptionRepository repository, IConfigura
             Guard.Version(command.ExpectedVersion, episode.Version);
             episode.Status = ReceptionRules.Transition(episode.Status, action);
             episode.Version++;
-            episode.FinishedAt = clock.GetUtcNow().UtcDateTime;
+            episode.FinishedAt = clock.GetLocalNow().LocalDateTime;
             episode.AutoCloseAt = null;
             episode.ResolutionReason = visitor ? null : "AGENT_MANUAL";
             await runtime.ResumeAiAsync(scope, episode.Id, ct);
@@ -204,7 +206,7 @@ public sealed class ReceptionService(IReceptionRepository repository, IConfigura
             availability = new Availability { Id = actor.AccountId };
             configuration.AddAvailability(availability);
         }
-        if (online && (availability.Status != AvailabilityStatus.ONLINE || availability.ExpiresAt <= clock.GetUtcNow().UtcDateTime || availability.ExpiresAt is null))
+        if (online && (availability.Status != AvailabilityStatus.ONLINE || availability.ExpiresAt <= clock.GetLocalNow().LocalDateTime || availability.ExpiresAt is null))
         {
             throw BusinessException.Conflict("改派目标未在线或心跳已失效");
         }
