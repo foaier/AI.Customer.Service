@@ -34,7 +34,7 @@ public sealed class HandoffController(RequestAccess request, HandoffService hand
             TriggerSource.VISITOR_DIRECT_REQUEST, ReasonCode.USER_REQUEST, ct, email: command.Email, category: command.Category),
             requestId = command.RequestId,
             retryable = false,
-            serverTime = DateTime.UtcNow
+            serverTime = DateTime.Now
         };
     }
 
