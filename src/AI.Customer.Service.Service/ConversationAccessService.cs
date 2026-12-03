@@ -23,7 +23,7 @@ public sealed class ConversationAccessService(IAssistantRegistry assistants, Con
         var session = Guard.Id("session");
         var principal = Guard.Id("guest");
         var credential = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var expires = clock.GetUtcNow().UtcDateTime.AddDays(7);
+        var expires = clock.GetLocalNow().LocalDateTime.AddDays(7);
         var conversation = await runtime.CreateAsync(new(principal, trace, session), assistant, session, ct, Digest(credential), expires);
         return new { sessionId = session, tempUserId = principal, credential, expiresAt = expires, conversation.ExternalIdentityRequired };
     }
@@ -60,7 +60,7 @@ public sealed class ConversationAccessService(IAssistantRegistry assistants, Con
             {
                 saved = ConversationRuntime.Bind<ConversationExternalIdentity>(current.Scope, current.PrincipalId, Guard.Id("identity"));
                 saved.ExternalAuthId = cookieId;
-                saved.BoundAt = clock.GetUtcNow().UtcDateTime;
+                saved.BoundAt = clock.GetLocalNow().LocalDateTime;
                 repository.AddIdentity(saved);
             }
             return (object)new { sessionId = session, providerCode = "ADSALE", bound = true };
