@@ -16,7 +16,7 @@ public sealed class FollowupReceipt : ConversationAggregate
     public string SeenBy { get; set; } = "";
 
     /// <summary>
-    /// 首次确认查看的 UTC 时间。
+    /// 首次确认查看的本地时间。
     /// </summary>
     public DateTime SeenAt { get; set; }
 }
