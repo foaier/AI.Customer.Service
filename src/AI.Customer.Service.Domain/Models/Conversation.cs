@@ -35,7 +35,7 @@ public sealed class Conversation : ConversationAggregate
     public string? CurrentTurnId { get; set; }
 
     /// <summary>
-    /// AI 生成租约 UTC 截止，崩溃后允许新轮次恢复。
+    /// AI 生成租约本地时间截止，崩溃后允许新轮次恢复。
     /// </summary>
     public DateTime? TurnLeaseUntil { get; set; }
 
@@ -45,12 +45,12 @@ public sealed class Conversation : ConversationAggregate
     public long NextSeq { get; set; } = 0;
 
     /// <summary>
-    /// 首次创建 UTC 时间。
+    /// 首次创建本地时间。
     /// </summary>
     public DateTime CreatedAt { get; set; }
 
     /// <summary>
-    /// 最后活动 UTC 时间，不作为调查结束证据。
+    /// 最后活动本地时间，不作为调查结束证据。
     /// </summary>
     public DateTime UpdatedAt { get; set; }
 }
