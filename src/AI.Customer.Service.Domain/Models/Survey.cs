@@ -6,7 +6,7 @@ namespace AI.Customer.Service.Domain.Models;
 public sealed class Survey : ConversationAggregate
 {
     /// <summary>
-    /// 通过真实结束证据门禁并创建调查的 UTC 时间，用于固定窗口对账。
+    /// 通过真实结束证据门禁并创建调查的本地时间，用于固定窗口对账。
     /// </summary>
     public DateTime OpenedAt { get; set; }
 
@@ -36,12 +36,12 @@ public sealed class Survey : ConversationAggregate
     public string Evidence { get; set; } = "";
 
     /// <summary>
-    /// 调查 UTC 失效时间。
+    /// 调查本地失效时间。
     /// </summary>
     public DateTime ExpiresAt { get; set; }
 
     /// <summary>
-    /// 首次明确回答 UTC 时间。
+    /// 首次明确回答本地时间。
     /// </summary>
     public DateTime? RespondedAt { get; set; }
 
