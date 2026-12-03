@@ -41,7 +41,6 @@ public static class InfrastructureRegistration
         services.AddScoped<IConversationAccessRepository, ConversationAccessRepository>();
         services.AddScoped<IReceptionRepository, ReceptionRepository>();
         services.AddScoped<IConfigurationRepository, ConfigurationRepository>();
-        services.AddScoped<ISecretCipher, NotificationTokenCipher>();
         services.AddScoped<IFollowupRepository, FollowupRepository>();
         services.AddScoped<ISurveyRepository, SurveyRepository>();
         services.AddScoped<ITaskRepository, TaskRepository>();
