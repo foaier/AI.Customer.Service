@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
+using AI.Customer.Service.Common;
 using AI.Customer.Service.Service;
 
 namespace AI.Customer.Service.Web.Exports;
@@ -120,7 +121,7 @@ public sealed class ConversationXlsxWriter
         WriteWorksheet(archive, "xl/worksheets/sheet1.xml", writer =>
         {
             var row = 1;
-            WriteRow(writer, row++, ["会话ID", "助手ID", "大会ID", "首条提问", "评价状态", "人工选择", "评价提交时间(UTC)", "AI消息数", "人工消息数", "人工消息完整"]);
+            WriteRow(writer, row++, ["会话ID", "助手ID", "大会ID", "首条提问", "评价状态", "人工选择", "评价提交时间(本地时间)", "AI消息数", "人工消息数", "人工消息完整"]);
             foreach (var conversation in export.Conversations)
             {
                 var firstQuestion = conversation.AiMessages.FirstOrDefault(message => message.Role == "user")?.Content ?? "";
@@ -157,7 +158,7 @@ public sealed class ConversationXlsxWriter
             writer.WriteStartElement("worksheet", SpreadsheetNamespace);
             writer.WriteStartElement("sheetData", SpreadsheetNamespace);
             rowNumber = 1;
-            WriteRow(writer, rowNumber++, ["会话ID", "消息ID", "角色", "分段", "消息时间(UTC)", "消息内容"]);
+            WriteRow(writer, rowNumber++, ["会话ID", "消息ID", "角色", "分段", "消息时间(本地时间)", "消息内容"]);
         }
 
         void CloseSheet()
@@ -227,7 +228,7 @@ public sealed class ConversationXlsxWriter
         {
             WriteRow(writer, 1, ["项目", "说明"]);
             WriteRow(writer, 2, ["助手ID", export.AssistantConfigId]);
-            WriteRow(writer, 3, ["导出时间(UTC)", export.ExportedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)]);
+            WriteRow(writer, 3, ["导出时间(本地时间)", export.ExportedAt.ToLocalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)]);
             WriteRow(writer, 4, ["会话数量", export.Conversations.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
             WriteRow(writer, 5, ["是否超过导出上限", export.HasMore ? "是；仅包含前20000条会话" : "否"]);
             WriteRow(writer, 6, ["消息安全上限", "每个会话最多导出10000条人工消息；达到上限时概览会标记不完整"]);
@@ -311,7 +312,9 @@ public sealed class ConversationXlsxWriter
         return label.Append(row.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToString();
     }
 
-    private static string FormatDate(DateTime? value) => value?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "";
+    private static string FormatDate(DateTime? value) => value is { } time
+        ? LocalTime.Normalize(time).ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+        : "";
 
     private static void WriteXml(ZipArchive archive, string path, Action<XmlWriter> write)
     {
