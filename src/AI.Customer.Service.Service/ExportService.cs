@@ -9,7 +9,9 @@ namespace AI.Customer.Service.Service;
 /// </summary>
 /// <param name="conversations"> Conversation owner </param>
 /// <param name="surveys"> 调查 owner </param>
-/// <param name="clock"> UTC 时钟 </param>
+/// <param name="clock">
+/// 本地时钟
+/// </param>
 public sealed class ExportService(IConversationRepository conversations, ISurveyRepository surveys, TimeProvider clock)
 {
     private const int MaximumAllPages = 200;
@@ -63,7 +65,7 @@ public sealed class ExportService(IConversationRepository conversations, ISurvey
         }
 
         return new ConversationExportPage(
-            clock.GetUtcNow(),
+            clock.GetLocalNow(),
             assistant,
             page,
             size,
@@ -84,13 +86,13 @@ public sealed class ExportService(IConversationRepository conversations, ISurvey
             if (!current.HasMore)
             {
                 return new ConversationExportPage(
-                    clock.GetUtcNow(), assistant, 1, output.Count, false, output);
+                    clock.GetLocalNow(), assistant, 1, output.Count, false, output);
             }
 
             if (page == MaximumAllPages)
             {
                 return new ConversationExportPage(
-                    clock.GetUtcNow(), assistant, 1, output.Count, true, output);
+                    clock.GetLocalNow(), assistant, 1, output.Count, true, output);
             }
         }
 
