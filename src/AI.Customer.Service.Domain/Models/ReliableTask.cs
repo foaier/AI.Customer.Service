@@ -51,12 +51,12 @@ public sealed class ReliableTask : ConversationAggregate
     public string? LastRetriedBy { get; set; }
 
     /// <summary>
-    /// 最近一次人工恢复的 UTC 时间，初次任务为空。
+    /// 最近一次人工恢复的本地时间，初次任务为空。
     /// </summary>
     public DateTime? LastRetriedAt { get; set; }
 
     /// <summary>
-    /// 下次可领取 UTC 时间。
+    /// 下次可领取本地时间。
     /// </summary>
     public DateTime DueAt { get; set; }
 
@@ -66,7 +66,7 @@ public sealed class ReliableTask : ConversationAggregate
     public string? LeaseId { get; set; }
 
     /// <summary>
-    /// 租约 UTC 截止，崩溃后可恢复。
+    /// 租约本地时间截止，崩溃后可恢复。
     /// </summary>
     public DateTime? LeaseUntil { get; set; }
 
@@ -85,7 +85,7 @@ public sealed class ReliableTask : ConversationAggregate
     public string TraceId { get; set; } = "";
 
     /// <summary>
-    /// 任务登记 UTC 时间。
+    /// 任务登记本地时间。
     /// </summary>
     public DateTime CreatedAt { get; set; }
 }
