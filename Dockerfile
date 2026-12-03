@@ -13,6 +13,7 @@ USER root
 RUN mkdir -p /app/data/runtime && chown -R $APP_UID /app/data
 USER $APP_UID
 ENV ASPNETCORE_URLS=http://+:8080
+ENV TZ=Asia/Shanghai
 EXPOSE 8080
 VOLUME /app/data/runtime
 ENTRYPOINT ["dotnet", "AI.Customer.Service.dll"]
