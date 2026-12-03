@@ -23,13 +23,13 @@ public sealed class AutoCloseWorker(IServiceScopeFactory scopes, TimeProvider cl
                 await using var scope = scopes.CreateAsyncScope();
                 var repository = scope.ServiceProvider.GetRequiredService<IReceptionRepository>();
                 var service = scope.ServiceProvider.GetRequiredService<ReceptionService>();
-                var now = clock.GetUtcNow().UtcDateTime;
+                var now = clock.GetLocalNow().LocalDateTime;
                 var candidates = await repository.AutoCloseCandidatesAsync(now, 100, stoppingToken);
                 foreach (var candidate in candidates)
                 {
                     try
                     {
-                        await service.AutoCloseAsync(candidate.Scope, candidate.Id, clock.GetUtcNow().UtcDateTime, stoppingToken);
+                        await service.AutoCloseAsync(candidate.Scope, candidate.Id, clock.GetLocalNow().LocalDateTime, stoppingToken);
                     }
                     catch (Exception error) when (error is not OperationCanceledException)
                     {
