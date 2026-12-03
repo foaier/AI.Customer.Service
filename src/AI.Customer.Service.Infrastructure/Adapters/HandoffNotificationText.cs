@@ -5,7 +5,7 @@ using AI.Customer.Service.Domain.Models;
 namespace AI.Customer.Service.Infrastructure.Adapters;
 
 /// <summary>
-/// 两个聊天通道共用固定文本模板，保留完整工作台链接，遵守 2048 UTF-8 字节上限。
+/// 企业微信通知文本模板，保留完整工作台链接，遵守 2048 UTF-8 字节上限。
 /// </summary>
 public static class HandoffNotificationText
 {
@@ -20,7 +20,6 @@ public static class HandoffNotificationText
             throw new NotificationDeliveryException("CONFIG_PUBLIC_URL_INVALID", false);
         var url = root.TrimEnd('/') + "/b/inbox?assistantConfigId=" + Uri.EscapeDataString(task.AssistantConfigId) +
             "&conversationId=" + Uri.EscapeDataString(task.ConversationId);
-        var markdown = snapshot.Provider == "WECOM_ROBOT";
         var category = snapshot.NotificationCategory switch
         {
             "SALES" => "参展咨询/展位销售（SALES）等展商相关",
@@ -31,15 +30,13 @@ public static class HandoffNotificationText
         };
         var contact = string.IsNullOrWhiteSpace(snapshot.ContactEmail)
             ? ""
-            : "\n用户：" + Display(snapshot.ContactEmail, markdown);
-        var prefix = $"【实时转接请求】｜{category}\n渠道：网站    语言：{Display(snapshot.Language, markdown)}{contact}\n摘要：";
+            : "\n用户：" + Display(snapshot.ContactEmail);
+        var prefix = $"【实时转接请求】｜{category}\n渠道：网站    语言：{Display(snapshot.Language)}{contact}\n摘要：";
         const string middle = "\nAI 已回复：";
-        var suffix = markdown
-            ? "\n[接手对话](" + url + ")\n[查看完整对话](" + url + ")"
-            : "\n接手对话：" + url + "\n查看完整对话：" + url;
+        var suffix = "\n[接手对话](" + url + ")\n[查看完整对话](" + url + ")";
         var budget = 2048 - Encoding.UTF8.GetByteCount(prefix + middle + suffix);
-        var summary = Display(snapshot.Summary, markdown);
-        var reply = snapshot.AiReply is null ? "" : Display(snapshot.AiReply, markdown);
+        var summary = Display(snapshot.Summary);
+        var reply = snapshot.AiReply is null ? "" : Display(snapshot.AiReply);
         if (budget < 2 * Encoding.UTF8.GetByteCount("[—]")) throw new NotificationDeliveryException("MESSAGE_TOO_LONG", false);
         var summaryBudget = Math.Min(Encoding.UTF8.GetByteCount(summary), Math.Max(budget / 2, budget - Encoding.UTF8.GetByteCount(reply)));
         summary = Shorten(summary, summaryBudget);
@@ -54,10 +51,10 @@ public static class HandoffNotificationText
     /// <summary>
     /// 企微 Markdown 中转义用户可控文本，避免消息内容伪造链接或格式。
     /// </summary>
-    private static string Display(string? text, bool markdown)
+    private static string Display(string? text)
     {
         var value = Value(text);
-        return markdown && value != "[—]"
+        return value != "[—]"
             ? Regex.Replace(value, "([\\\\`*_{}\\[\\]()<>#!|])", "\\$1")
             : value;
     }
