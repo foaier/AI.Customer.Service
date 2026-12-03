@@ -30,7 +30,7 @@ public sealed class ResolutionEvidence : ConversationAggregate
     /// </summary>
     public string Fingerprint { get; set; } = "";
     /// <summary>
-    /// 首次记录 UTC 时间，同参数重放不改写。
+    /// 首次记录本地时间，同参数重放不改写。
     /// </summary>
     public DateTime CreatedAt { get; set; }
     /// <summary>
