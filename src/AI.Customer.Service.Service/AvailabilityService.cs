@@ -12,7 +12,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="repository"> 运行事实 owner。 </param>
 /// <param name="reception"> 容量只读端口。 </param>
 /// <param name="transactions"> 组织级共享事务。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 /// <param name="options"> 容量规则。 </param>
 public sealed class AvailabilityService(IConfigurationRepository repository, IReceptionRepository reception,
     IUnitOfWork transactions, TimeProvider clock, IOptions<CustomerServiceOptions> options)
@@ -44,7 +46,7 @@ public sealed class AvailabilityService(IConfigurationRepository repository, IRe
             }
             value.Status = status;
             value.Version++;
-            value.ExpiresAt = status == AvailabilityStatus.ONLINE ? clock.GetUtcNow().UtcDateTime.AddSeconds(45) : null;
+            value.ExpiresAt = status == AvailabilityStatus.ONLINE ? clock.GetLocalNow().LocalDateTime.AddSeconds(45) : null;
             return await ViewAsync(actor, value, ct);
         }, ct);
 
@@ -56,11 +58,11 @@ public sealed class AvailabilityService(IConfigurationRepository repository, IRe
         {
             var value = await repository.AvailabilityAsync(actor.AccountId, ct);
             if (value is null || value.Version != version || value.Status != AvailabilityStatus.ONLINE ||
-                value.ExpiresAt is null || value.ExpiresAt <= clock.GetUtcNow().UtcDateTime)
+                value.ExpiresAt is null || value.ExpiresAt <= clock.GetLocalNow().LocalDateTime)
             {
                 throw BusinessException.Conflict("在线代次已失效，请明确重新选择上线");
             }
-            value.ExpiresAt = clock.GetUtcNow().UtcDateTime.AddSeconds(45);
+            value.ExpiresAt = clock.GetLocalNow().LocalDateTime.AddSeconds(45);
             return await ViewAsync(actor, value, ct);
         }, ct);
 
@@ -69,7 +71,7 @@ public sealed class AvailabilityService(IConfigurationRepository repository, IRe
     /// </summary>
     private async Task<object> ViewAsync(Actor actor, Availability? value, CancellationToken ct) => new
     {
-        status = value?.Status == AvailabilityStatus.ONLINE && value.ExpiresAt <= clock.GetUtcNow().UtcDateTime
+        status = value?.Status == AvailabilityStatus.ONLINE && value.ExpiresAt <= clock.GetLocalNow().LocalDateTime
             ? AvailabilityStatus.OFFLINE : value?.Status ?? AvailabilityStatus.OFFLINE,
         expiresAt = value?.ExpiresAt,
         version = value?.Version ?? 0,
