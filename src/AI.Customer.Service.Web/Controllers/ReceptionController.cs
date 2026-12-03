@@ -31,10 +31,10 @@ public sealed class ReceptionController(RequestAccess request, ReceptionService 
     /// </summary>
     [HttpGet("agents/receptions/completed")]
     public async Task<object> Completed(string assistantConfigId, CancellationToken ct, int page = 1, int size = 50,
-        string? email = null, DateTime? closedFrom = null, DateTime? closedBefore = null)
+        string? email = null, DateTimeOffset? closedFrom = null, DateTimeOffset? closedBefore = null)
     {
         await RequestAccess.AgentListAsync(assistantConfigId, ct);
-        var result = await reception.CompletedAsync(Actor, assistantConfigId, page, size, email, closedFrom, closedBefore, ct);
+        var result = await reception.CompletedAsync(Actor, assistantConfigId, page, size, email, closedFrom?.LocalDateTime, closedBefore?.LocalDateTime, ct);
         return Success(new
         {
             episodes = result.Episodes.Select(ReceptionView),
