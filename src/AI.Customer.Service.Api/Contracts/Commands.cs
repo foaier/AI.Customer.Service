@@ -128,21 +128,22 @@ public sealed record SurveyChoice(long ExpectedVersion, HandoffChoice Choice, st
 /// 本地业务路由整体 CAS，不接受客户端身份字段。
 /// </summary>
 /// <param name="Version"> 未保存为 0。 </param>
-/// <param name="Groups"> 四类完整本地组。 </param>
+/// <param name="Groups">
+/// 四类完整本地组。
+/// </param>
 /// <param name="Routes"> 助手主题映射。 </param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RoutingCommand(long Version, List<ReceptionGroup> Groups, List<AssistantRoute> Routes);
 
 /// <summary>
-/// 组织群通知路由整体 CAS 保存，供应商限定官方地址，令牌只写不读。
+/// 保存企业微信消息推送开关、客服站点和业务群映射。
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ChatNotificationCommand(long Version, Dictionary<string, string> ChatGroup, bool? Enabled = null,
-    string? ActiveProvider = null, string? AccountCode = null, string? BaseUrl = null, string? PublicBaseUrl = null,
-    string? ApiToken = null, bool ClearApiToken = false)
+    string? PublicBaseUrl = null)
 {
     /// <summary>
-    /// 禁止 record 默认 ToString 泄露令牌与群机器人密钥。
+    /// 避免对象摘要泄露群机器人密钥。
     /// </summary>
     public override string ToString() => "ChatNotificationCommand[REDACTED]";
 }
