@@ -11,7 +11,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="reception"> 客服只读聚合端口。 </param>
 /// <param name="surveys"> Conversation 调查只读聚合端口。 </param>
 /// <param name="transactions"> 组织一致性快照事务。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 public sealed class MetricsService(IReceptionMetricsQuery reception, ISurveyMetricsQuery surveys, IUnitOfWork transactions, TimeProvider clock)
 {
     /// <summary>
@@ -20,7 +22,7 @@ public sealed class MetricsService(IReceptionMetricsQuery reception, ISurveyMetr
     public Task<MetricsSnapshot> ReadAsync(Actor actor, string assistant, CancellationToken ct) =>
         transactions.ExecuteAsync(async () =>
         {
-            var through = clock.GetUtcNow().UtcDateTime;
+            var through = clock.GetLocalNow().LocalDateTime;
             var from = through.AddHours(-24);
             return new MetricsSnapshot(from, through, await reception.ReadAsync(assistant, from, through, ct),
                 await surveys.CountAsync(assistant, from, through, ct));
