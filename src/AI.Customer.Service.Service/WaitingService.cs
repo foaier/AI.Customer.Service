@@ -15,7 +15,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="transactions"> 共享事务 </param>
 /// <param name="runtime"> 回复权端口 </param>
 /// <param name="journal"> 可靠提醒登记 </param>
-/// <param name="clock"> UTC 时钟 </param>
+/// <param name="clock">
+/// 本地时钟
+/// </param>
 /// <param name="followups"> 同客服 owner 的正式跟进工作项 </param>
 /// <param name="tasks"> 仅返回安全投递摘要 </param>
 /// <param name="access"> 客服原组权限核验 </param>
@@ -109,7 +111,7 @@ public sealed class WaitingService(IReceptionRepository repository, Configuratio
                 {
                     continue;
                 }
-                DeliveryRules.Retry(task, actor, clock.GetUtcNow().UtcDateTime);
+                DeliveryRules.Retry(task, actor, clock.GetLocalNow().LocalDateTime);
             }
             return await ViewAsync(waiting, ct);
         }, ct);
@@ -120,7 +122,7 @@ public sealed class WaitingService(IReceptionRepository repository, Configuratio
     public async Task<Waiting> RefreshInTransactionAsync(Episode episode, string trace, CancellationToken ct)
     {
         var waiting = await repository.WaitingAsync(episode.Scope, episode.Id, ct);
-        var now = clock.GetUtcNow().UtcDateTime;
+        var now = clock.GetLocalNow().LocalDateTime;
         if (waiting is null)
         {
             var calendar = await configuration.CalendarAsync(ct);
@@ -216,7 +218,7 @@ public sealed class WaitingService(IReceptionRepository repository, Configuratio
             work.GroupId = episode.GroupId;
             work.RequestId = "email:" + waiting.TicketId;
             work.Fingerprint = Guard.Fingerprint(work.RequestId + "|" + address);
-            work.SubmittedAt = clock.GetUtcNow().UtcDateTime;
+            work.SubmittedAt = clock.GetLocalNow().LocalDateTime;
             followups.Add(work);
         }
         await journal.EnqueueAsync(episode.Scope, episode.PrincipalId, episode.Id, "EMAIL", "followup:" + waiting.TicketId,
@@ -230,7 +232,7 @@ public sealed class WaitingService(IReceptionRepository repository, Configuratio
     {
         episode.Status = ReceptionRules.Transition(episode.Status, "CANCEL");
         episode.Version++;
-        episode.FinishedAt = clock.GetUtcNow().UtcDateTime;
+        episode.FinishedAt = clock.GetLocalNow().LocalDateTime;
         await runtime.ResumeAiAsync(episode.Scope, episode.Id, ct);
     }
 
