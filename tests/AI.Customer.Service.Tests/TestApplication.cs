@@ -81,7 +81,6 @@ public sealed class TestApplication : WebApplicationFactory<Program>
             ["Assistants:Items:0:Name"] = "测试助手",
             ["Assistants:Items:0:AllowAnonymous"] = "true",
             ["Assistants:Items:0:ExternalIdentityRequired"] = ExternalIdentityRequired.ToString(),
-            ["Notifications:EncryptionKey"] = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
             ["CustomerService:Capacity"] = "1"
         }));
         builder.ConfigureServices(services =>
@@ -141,9 +140,9 @@ public sealed class TestApplication : WebApplicationFactory<Program>
         {
             Issuer = "tests",
             Audience = "tests",
-            IssuedAt = DateTime.UtcNow.AddMinutes(-2),
-            NotBefore = DateTime.UtcNow.AddMinutes(-2),
-            Expires = DateTime.UtcNow.AddMinutes(expired ? -1 : 10),
+            IssuedAt = DateTime.Now.AddMinutes(-2),
+            NotBefore = DateTime.Now.AddMinutes(-2),
+            Expires = DateTime.Now.AddMinutes(expired ? -1 : 10),
             Subject = new ClaimsIdentity([new Claim("accountId", account)]),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256)
         });
@@ -234,11 +233,11 @@ public sealed class TestClock : TimeProvider
     /// <summary>
     /// 初始为周一中国标准时间十一点，满足缺省营业区间。
     /// </summary>
-    private DateTimeOffset now = DateTimeOffset.Parse("2026-11-09T03:00:00Z");
+    private DateTimeOffset now = DateTimeOffset.Parse("2026-11-09T11:00:00+08:00");
     /// <summary>
-    /// 取得测试 UTC 当前时刻。
+    /// 提供时钟基准瞬间，业务调用 GetLocalNow 获取服务器本地时间。
     /// </summary>
-    public override DateTimeOffset GetUtcNow() => now;
+    public override DateTimeOffset GetUtcNow() => now.ToUniversalTime();
     /// <summary>
     /// 推进业务期限以测试五分钟、十分钟及租约恢复。
     /// </summary>
@@ -325,6 +324,11 @@ public sealed class TestModel : IChatModel
 /// </summary>
 public sealed class TestNotification : INotificationPort
 {
+    /// <summary>
+    /// 模拟部署级消息推送开关，供任务登记和领取的关闭场景使用。
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
     /// <summary>
     /// 模拟网关拒绝，任务应退避且最终 DEAD。
     /// </summary>
