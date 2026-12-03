@@ -53,9 +53,9 @@ public sealed class AssistantOptions
 public sealed class NotificationOptions
 {
     /// <summary>
-    /// Base64 编码的 32 字节 AES 主密钥；缺省拒绝保存/解密雅式令牌，所有实例必须一致。
+    /// 消息推送部署总开关，默认关闭；群通知和邮件还需启用持久配置，审计转发还需启用 EventsEnabled。
     /// </summary>
-    public string EncryptionKey { get; set; } = "";
+    public bool Enabled { get; set; }
     /// <summary>
     /// 需持久 eventKey 去重并返回 accepted=true 的 HTTP(S) 网关，默认空。
     /// </summary>
