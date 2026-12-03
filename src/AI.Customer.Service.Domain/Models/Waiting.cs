@@ -16,22 +16,22 @@ public sealed class Waiting : ConversationAggregate
     public WaitingState State { get; set; }
 
     /// <summary>
-    /// T+5 内部提醒 UTC 期限。
+    /// T+5 内部提醒本地时间期限。
     /// </summary>
     public DateTime RemindAt { get; set; }
 
     /// <summary>
-    /// T+10 用户提示 UTC 期限。
+    /// T+10 用户提示本地时间期限。
     /// </summary>
     public DateTime BusyAt { get; set; }
 
     /// <summary>
-    /// 冻结的营业结束 UTC 时间。
+    /// 冻结的营业结束本地时间。
     /// </summary>
     public DateTime ClosesAt { get; set; }
 
     /// <summary>
-    /// 冻结的下次营业 UTC 时间。
+    /// 冻结的下次营业本地时间。
     /// </summary>
     public DateTime NextOpensAt { get; set; }
 
