@@ -13,7 +13,7 @@ Conversation owner 的匿名访问授权；原始凭据只在创建响应中返�
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | credential_hash | 是 | 256 位随机凭据的 SHA-256 摘要，不保存明文。 |
-| expires_at | 是 | 固定七天有效期，UTC。 |
+| expires_at | 是 | 固定七天有效期，本地时间。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | revoked_at | 否 | 非空即撤销，不删除原会话和消息。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
@@ -26,7 +26,7 @@ Conversation owner 的不可覆盖第三方身份绑定；它不授予会话或�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bound_at | 是 | 首次成功绑定的 UTC 时间。 |
+| bound_at | 是 | 首次成功绑定的本地时间。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | external_auth_id | 是 | 不透明第三方 cookie ID，最多 512 字符，不回显或进入通知载荷。 |
@@ -44,7 +44,7 @@ Conversation owner 的回复代次和当前轮次，人工与 AI 共用同一会
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 首次创建 UTC 时间。 |
+| created_at | 是 | 首次创建本地时间。 |
 | current_turn_id | 否 | 正在生成的 AI 轮次，拒绝并发轮次及迟到响应。 |
 | epoch | 是 | 回复代次，每次人工接管或恢复均递增。 |
 | external_identity_required | 是 | 创建时冻结的第三方身份要求，后续助手配置变化不追溯已有会话。 |
@@ -53,8 +53,8 @@ Conversation owner 的回复代次和当前轮次，人工与 AI 共用同一会
 | next_seq | 是 | 整个会话共享的人工消息最大序列。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | survey_checked_turn_id | 否 | 最后已完成资格评估的成功轮次，不根据用户沉默产生新调查。 |
-| turn_lease_until | 否 | AI 生成租约 UTC 截止，崩溃后允许新轮次恢复。 |
-| updated_at | 是 | 最后活动 UTC 时间，不作为调查结束证据。 |
+| turn_lease_until | 否 | AI 生成租约本地时间截止，崩溃后允许新轮次恢复。 |
+| updated_at | 是 | 最后活动本地时间，不作为调查结束证据。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
 ## ai_human_message
@@ -69,7 +69,7 @@ Conversation owner 的人工消息，所有周期共享递增序列。。Owner�
 | client_msg_id | 是 | 发送主体下稳定的消息幂等键。 |
 | content | 是 | 1 至 4000 字符纯文本。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 首次保存 UTC 时间。 |
+| created_at | 是 | 首次保存本地时间。 |
 | episode_id | 是 | 发送时的有效周期。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | sender_id | 是 | 认证和认领关系确定的发送账号。 |
@@ -104,7 +104,7 @@ Conversation owner 的模型结束候选或确定性用户结束信号，只保�
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | confidence | 否 | 模型候选置信度，用户确定性信号为空。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 首次记录 UTC 时间，同参数重放不改写。 |
+| created_at | 是 | 首次记录本地时间，同参数重放不改写。 |
 | epoch | 是 | 当前 AI 回复代次，后续用户输入和人工接管后不能恢复为当前信号。 |
 | fingerprint | 是 | 绑定真实引用、代次和参数的摘要，异参数不能覆盖首条证据。 |
 | kind | 是 | MODEL_POSSIBLE_RESOLUTION、USER_EXPLICIT_END 或 USER_CONFIRMED_NO_FURTHER_QUESTION。 |
@@ -127,11 +127,11 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | displayed_at | 否 | 实际展示回执时间，查询不能代填。 |
 | epoch | 是 | 创建时的 AI 回复代次，新用户轮次或人工接管后禁止首次评价和人工选择。 |
 | evidence | 是 | 结束证据类型和策略版本，不复制正文。 |
-| expires_at | 是 | 调查 UTC 失效时间。 |
+| expires_at | 是 | 调查本地失效时间。 |
 | handoff_choice | 是 | 不满意后独立的人工选择。 |
-| opened_at | 是 | 通过真实结束证据门禁并创建调查的 UTC 时间，用于固定窗口对账。 |
+| opened_at | 是 | 通过真实结束证据门禁并创建调查的本地时间，用于固定窗口对账。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
-| responded_at | 否 | 首次明确回答 UTC 时间。 |
+| responded_at | 否 | 首次明确回答本地时间。 |
 | source_turn_id | 是 | 用户结束证据所在成功轮次。 |
 | status | 是 | 单次评价状态。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
@@ -146,9 +146,9 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | assistant_content | 否 | 模型完整成功的展示文本 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
-| completed_at | 否 | 完成或失败 UTC 时间 |
+| completed_at | 否 | 完成或失败本地时间 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 生成开始 UTC 时间 |
+| created_at | 是 | 生成开始本地时间 |
 | epoch | 是 | 开始时回复代次，完成时必须匹配 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | status | 是 | RUNNING、SUCCEEDED、FAILED 或 FENCED |
@@ -163,23 +163,19 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | 字段 | 必填 | 业务含义 |
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
-| expires_at | 否 | ONLINE 心跳 UTC 截止，旧代次不能续约 |
+| expires_at | 否 | ONLINE 心跳本地时间截止，旧代次不能续约 |
 | status | 是 | 明确选择的展示状态 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
 ## cs_chat_notification_configuration
 
-组织聊天通知的统一持久配置；主加密密钥只由部署维护。Owner：CustomerService。
+企业微信消息推送的持久开关和业务群配置。。Owner：CustomerService。
 
 | 字段 | 必填 | 业务含义 |
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
-| account_code | 是 | 固定对账账号，不作为认证凭据 |
-| active_provider | 是 | ADSALE 或 WECOM_ROBOT；每笔新申请冻结一个通道 |
-| api_token_ciphertext | 否 | AES-GCM 密文；只由保存入口加密、通知适配器解密，禁止 API 回显 |
-| base_url | 是 | 固定官方雅式 API 根地址 |
 | chat_group | 是 | SALES、VISITOR、FINANCE、EMP 对应的官方企微机器人 Hook ID |
-| enabled | 是 | 统一控制即时通知、旧提醒和邮件投递；默认关闭 |
+| enabled | 是 | 控制即时群通知、旧提醒和邮件投递；默认关闭，且必须同时启用部署总开关。 |
 | public_base_url | 是 | 客服站点 HTTPS 根地址，通知链接不携带凭据 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
@@ -195,7 +191,7 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 首次成功命令的 UTC 审计时间，重放不更新 |
+| created_at | 是 | 首次成功命令的本地审计时间，重放不更新 |
 | fingerprint | 是 | 动作和原输入 SHA256 摘要 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | request_id | 是 | 首次请求幂等键 |
@@ -213,7 +209,7 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | assigned_to | 否 | 已认领客服，未认领为空。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
-| claimed_at | 否 | 首次认领 UTC 时间。 |
+| claimed_at | 否 | 首次认领本地时间。 |
 | contact_name | 否 | 可空称呼，最多 100 字符。 |
 | content | 是 | 主动留言为 1 至 4000 字符；仅邮箱跟进时为空字符串。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
@@ -224,7 +220,7 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | request_id | 是 | 首次留言请求键。 |
 | state | 是 | OPEN 待认领或 CLAIMED 已认领。 |
-| submitted_at | 是 | 首次提交 UTC 时间。 |
+| submitted_at | 是 | 首次提交本地时间。 |
 | ticket_id | 是 | 等待 owner 的工单号。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
@@ -240,7 +236,7 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | episode_id | 是 | 固定原接待周期。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
-| seen_at | 是 | 首次确认查看的 UTC 时间。 |
+| seen_at | 是 | 首次确认查看的本地时间。 |
 | seen_by | 是 | 正式认证客服账号。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
@@ -256,7 +252,7 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | content | 是 | 最多 10000 字符的最终纯文本回复。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 首次回复 UTC 时间。 |
+| created_at | 是 | 首次回复本地时间。 |
 | episode_id | 是 | 固定原周期，不能被新申请替换。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | state | 是 | 受理、失败及显式结案状态。 |
@@ -276,16 +272,16 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | auto_close_at | 否 | ACTIVE 接待中最近客服回复后五分钟的自动结单截止。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | category | 是 | 申请时冻结的咨询主题。 |
-| claimed_at | 否 | 首次认领 UTC 时间。 |
+| claimed_at | 否 | 首次认领本地时间。 |
 | classification_source | 是 | MODEL 或明确的降级原因。 |
 | config_version | 是 | 申请时的路由配置版本。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| finished_at | 否 | 取消或结束 UTC 时间。 |
-| first_response_at | 否 | 客服首条有效消息 UTC 时间。 |
+| finished_at | 否 | 取消或结束本地时间。 |
+| first_response_at | 否 | 客服首条有效消息本地时间。 |
 | group_id | 是 | 申请时冻结的本地业务组。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | reason_code | 是 | 首次业务原因，与触发来源分别保存。 |
-| requested_at | 是 | 首次申请 UTC 时间。 |
+| requested_at | 是 | 首次申请本地时间。 |
 | resolution_reason | 否 | 结束原因；RESOLVED 时为人工结束或访客超时结束。 |
 | status | 是 | 接待状态，禁止客户端直接指定。 |
 | trace_id | 是 | 首次申请跨任务追踪标识。 |
@@ -303,9 +299,9 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | confidence | 是 | 模型置信度，范围 0 至 1。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 建议创建 UTC 时间。 |
+| created_at | 是 | 建议创建本地时间。 |
 | epoch | 是 | 建议时的回复代次，确认时必须匹配。 |
-| expires_at | 是 | 服务端 UTC 失效时间。 |
+| expires_at | 是 | 服务端本地失效时间。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | reason_code | 是 | 白名单内的模型建议原因。 |
 | status | 是 | 单次决策状态。 |
@@ -315,16 +311,18 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 
 ## cs_reception_calendar
 
-组织级营业日历，只影响新等待周期，既有 UTC 期限保持冻结。Owner：CustomerService。
+组织级营业日历，只影响新等待周期，既有本地时间期限保持冻结。Owner：CustomerService。
 
 | 字段 | 必填 | 业务含义 |
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | calendar_version | 是 | 业务规则版本，改变时区、时间或日期覆盖时必须升级 |
-| closes | 是 | 同日营业结束，不含边界，默认 17:00 |
-| opens | 是 | 同日营业开始，含边界，默认 10:00 |
+| closes | 是 | 旧版单时段闭门时间；多时段规则时保存末个时段的结束时间。 |
+| opens | 是 | 旧版单时段开门时间；多时段规则时保存首个时段的开始时间。 |
 | overrides | 是 | ISO 日期到开闭班覆盖，最多 1000 项，优先于工作日规则 |
+| slots | 否 | 每周共用的当地营业时段；旧数据缺省时使用 Opens 和 Closes。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
+| working_days | 否 | 每周营业日，ISO 星期数字 1 至 7；旧数据缺省为周一至周五。 |
 | zone | 是 | IANA 时区，默认中国标准时间 |
 
 ## cs_reception_configuration
@@ -349,16 +347,16 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | attempts | 是 | 当前人工恢复周期领取次数，上限五次。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
-| created_at | 是 | 任务登记 UTC 时间。 |
-| due_at | 是 | 下次可领取 UTC 时间。 |
+| created_at | 是 | 任务登记本地时间。 |
+| due_at | 是 | 下次可领取本地时间。 |
 | episode_id | 是 | 原周期；系统任务登记时可为空。 |
 | event_key | 是 | Worker 与网关共用的稳定幂等键。 |
 | kind | 是 | HANDOFF_NOTIFY、INTERNAL、EMAIL、EMAIL_REPLY、SYSTEM_HANDOFF 或 EVENT。 |
 | last_error | 否 | 不含正文邮箱的稳定失败分类。 |
-| last_retried_at | 否 | 最近一次人工恢复的 UTC 时间，初次任务为空。 |
+| last_retried_at | 否 | 最近一次人工恢复的本地时间，初次任务为空。 |
 | last_retried_by | 否 | 最近一次人工恢复的账号引用，自动重试不覆盖。 |
 | lease_id | 否 | 本次随机租约，完成时需匹配。 |
-| lease_until | 否 | 租约 UTC 截止，崩溃后可恢复。 |
+| lease_until | 否 | 租约本地时间截止，崩溃后可恢复。 |
 | manual_retry_count | 是 | 正式客服人工恢复预算的累计次数，仅递增。 |
 | payload | 是 | 受控 JSON 业务载荷，不含认证密钥。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
@@ -376,16 +374,16 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| busy_at | 是 | T+10 用户提示 UTC 期限。 |
+| busy_at | 是 | T+10 用户提示本地时间期限。 |
 | bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | calendar_version | 是 | 期限的业务日历版本。 |
-| closes_at | 是 | 冻结的营业结束 UTC 时间。 |
+| closes_at | 是 | 冻结的营业结束本地时间。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | email | 否 | 访客明确提交的邮箱，仅客服 owner 保存。 |
 | episode_id | 是 | 唯一对应的原人工周期。 |
-| next_opens_at | 是 | 冻结的下次营业 UTC 时间。 |
+| next_opens_at | 是 | 冻结的下次营业本地时间。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
-| remind_at | 是 | T+5 内部提醒 UTC 期限。 |
+| remind_at | 是 | T+5 内部提醒本地时间期限。 |
 | reminded | 是 | 是否登记提醒，不表示实际送达。 |
 | state | 是 | 独立等待工作流状态。 |
 | ticket_id | 否 | 唯一跟进工单号，不代表邮件已发送。 |
