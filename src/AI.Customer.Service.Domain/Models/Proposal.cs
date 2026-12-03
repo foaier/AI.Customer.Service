@@ -36,12 +36,12 @@ public sealed class Proposal : ConversationAggregate
     public double Confidence { get; set; }
 
     /// <summary>
-    /// 服务端 UTC 失效时间。
+    /// 服务端本地失效时间。
     /// </summary>
     public DateTime ExpiresAt { get; set; }
 
     /// <summary>
-    /// 建议创建 UTC 时间。
+    /// 建议创建本地时间。
     /// </summary>
     public DateTime CreatedAt { get; set; }
 }
