@@ -28,6 +28,12 @@ public sealed partial class WorkflowTests
         var initial = await GetAsync(manager, ChatConfigPath);
         Assert.AreEqual(0L, initial.GetProperty("version").GetInt64());
         Assert.IsFalse(initial.GetProperty("enabled").GetBoolean());
+        CollectionAssert.AreEquivalent(new[] { "version", "enabled", "deploymentEnabled", "publicBaseUrl", "chatGroup" },
+            initial.EnumerateObject().Select(property => property.Name).ToArray());
+        await SendAsync(manager, HttpMethod.Put, ChatConfigPath,
+            new { version = 0, chatGroup = new Dictionary<string, string>(), activeProvider = "REMOVED" }, HttpStatusCode.BadRequest);
+        await SendAsync(manager, HttpMethod.Put, ChatConfigPath,
+            new { version = 0, chatGroup = new Dictionary<string, string>(), apiToken = "removed-token" }, HttpStatusCode.BadRequest);
         var groups = new Dictionary<string, string>
         {
             ["EXHIBITOR"] = "sales-hook-123",
@@ -89,8 +95,8 @@ public sealed partial class WorkflowTests
         await db.SaveChangesAsync();
         db.Entry(task).State = EntityState.Detached;
         var tasks = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        Assert.AreEqual(0, (await tasks.DueAsync([], DateTime.UtcNow, 100, default)).Count);
-        Assert.AreEqual(2, (await tasks.DueAsync([], DateTime.UtcNow, 100, default, includeConfiguredChatGroups: true)).Count);
+        Assert.AreEqual(0, (await tasks.DueAsync([], DateTime.Now, 100, default)).Count);
+        Assert.AreEqual(2, (await tasks.DueAsync([], DateTime.Now, 100, default, includeConfiguredChatGroups: true)).Count);
         var accepted = false;
         var sent = 0;
         using var http = new HttpClient(new ChatHandler(async request =>
@@ -103,9 +109,9 @@ public sealed partial class WorkflowTests
             StringAssert.Contains(payload.RootElement.GetProperty("text").GetProperty("content").GetString(), id);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(accepted ? "{\"errcode\":0}" : "{\"errcode\":40014}") };
         }));
-        var options = new NotificationOptions { Authorization = "must-not-leak" };
+        var options = new NotificationOptions { Enabled = true, Authorization = "must-not-leak" };
         var adapter = new NotificationHttpAdapter(http, Options.Create(options),
-            scope.ServiceProvider.GetRequiredService<IConfigurationRepository>(), scope.ServiceProvider.GetRequiredService<IReceptionRepository>(), scope.ServiceProvider.GetRequiredService<ISecretCipher>());
+            scope.ServiceProvider.GetRequiredService<IConfigurationRepository>(), scope.ServiceProvider.GetRequiredService<IReceptionRepository>());
         await Assert.ThrowsExactlyAsync<NotificationDeliveryException>(() => adapter.SendAsync(task, default));
         accepted = true;
         await adapter.SendAsync(task, default);
@@ -118,7 +124,7 @@ public sealed partial class WorkflowTests
         Assert.AreEqual(2, sent);
         db.Remove(await db.Set<ChatNotificationConfiguration>().SingleAsync());
         await db.SaveChangesAsync();
-        Assert.AreEqual(0, (await tasks.DueAsync([], DateTime.UtcNow, 100, default, includeConfiguredChatGroups: true)).Count);
+        Assert.AreEqual(0, (await tasks.DueAsync([], DateTime.Now, 100, default, includeConfiguredChatGroups: true)).Count);
     }
 
     private sealed class ChatHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
