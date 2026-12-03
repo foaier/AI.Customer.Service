@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AI.Customer.Service.Common.Converter;
 
 namespace AI.Customer.Service.Common;
 
@@ -20,6 +21,7 @@ public static class JsonDefaults
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         options.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
+        options.Converters.Add(new LocalDateTimeConverter());
         return options;
     }
 }
