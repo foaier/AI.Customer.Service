@@ -69,8 +69,8 @@ public static class RealtimeEndpoint
                 }
                 var subscription = new Subscription(first.Agent, first.ConversationId, first.AssistantConfigId);
                 await CheckExternalAsync(scopes, actor, subscription, context.RequestAborted);
-                var checkedAt = DateTime.UtcNow;
-                var sentAt = DateTime.UtcNow;
+                var checkedAt = DateTime.Now;
+                var sentAt = DateTime.Now;
                 var cursor = first.AfterSeq;
                 if (cursor < 0)
                 {
@@ -89,8 +89,8 @@ public static class RealtimeEndpoint
                             await receive;
                             break;
                         }
-                        var now = DateTime.UtcNow;
-                        if ((actor.GuestConversationId is null ? now : clock.GetUtcNow().UtcDateTime) >= expires)
+                        var now = DateTime.Now;
+                        if ((actor.GuestConversationId is null ? now : clock.GetLocalNow().LocalDateTime) >= expires)
                         {
                             throw BusinessException.Forbidden("登录已过期");
                         }
@@ -268,7 +268,7 @@ public static class RealtimeEndpoint
         {
             throw BusinessException.Forbidden("登录令牌无效");
         }
-        return (new ClaimsPrincipal(result.ClaimsIdentity), result.SecurityToken.ValidTo);
+        return (new ClaimsPrincipal(result.ClaimsIdentity), result.SecurityToken.ValidTo.ToLocalTime());
     }
 
     /// <summary>
