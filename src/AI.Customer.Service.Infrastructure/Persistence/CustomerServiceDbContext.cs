@@ -47,9 +47,7 @@ public sealed class CustomerServiceDbContext(DbContextOptions<CustomerServiceDbC
         Configure<RoutingConfiguration>(model, "cs_reception_configuration");
         Configure<CalendarPolicy>(model, "cs_reception_calendar");
         Configure<ChatNotificationConfiguration>(model, "cs_chat_notification_configuration");
-        model.Entity<ChatNotificationConfiguration>().Property(x => x.BaseUrl).HasMaxLength(256);
         model.Entity<ChatNotificationConfiguration>().Property(x => x.PublicBaseUrl).HasMaxLength(256);
-        model.Entity<ChatNotificationConfiguration>().Property(x => x.ApiTokenCiphertext).HasMaxLength(8192);
 
         Json(model.Entity<ChatNotificationConfiguration>().Property(x => x.ChatGroup));
         model.Entity<ChatNotificationConfiguration>().HasIndex(x => x.Id).IsUnique();
@@ -108,6 +106,10 @@ public sealed class CustomerServiceDbContext(DbContextOptions<CustomerServiceDbC
             foreach (var property in entity.GetProperties())
             {
                 property.SetColumnName(Regex.Replace(property.Name, "([a-z0-9])([A-Z])", "$1_$2").ToLowerInvariant());
+                if (Database.IsNpgsql() && (property.ClrType == typeof(DateTime) || property.ClrType == typeof(DateTime?)))
+                {
+                    property.SetColumnType("timestamp without time zone");
+                }
             }
         }
     }
