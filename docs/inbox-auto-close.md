@@ -23,6 +23,6 @@ Content-Type: application/json
 
 ## 自动结单
 
-只有客服已首响的 ACTIVE 周期启用此规则。每条成功保存的客服消息设置 `autoCloseAt` 为服务端 UTC 时间加五分钟；访客回复清空截止时间，后续客服回复重新计时。到期后复用 RESOLVED 和既有 AI 恢复事务，`resolutionReason` 为 `VISITOR_INACTIVE_5M`；人工结束为 `AGENT_MANUAL`。实时状态仍通过既有 snapshot 恢复。
+只有客服已首响的 ACTIVE 周期启用此规则。每条成功保存的客服消息设置 `autoCloseAt` 为服务端本地时间加五分钟；访客回复清空截止时间，后续客服回复重新计时。到期后复用 RESOLVED 和既有 AI 恢复事务，`resolutionReason` 为 `VISITOR_INACTIVE_5M`；人工结束为 `AGENT_MANUAL`。实时状态仍通过既有 snapshot 恢复。
 
 后台每五秒最多扫描 100 个到期候选，并在组织写锁内复核状态和截止时间。消息请求先取得写锁且发现期限已到时，会提交自动结单后返回 409；之前成功保存的同键消息仍可幂等重放。
