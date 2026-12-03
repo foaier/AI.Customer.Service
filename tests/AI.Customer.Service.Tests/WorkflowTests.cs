@@ -250,6 +250,16 @@ public sealed partial class WorkflowTests
         var episode = completed.GetProperty("episodes").EnumerateArray().Single();
         var episodeId = episode.GetProperty("episodeId").GetString()!;
         Assert.AreEqual("RESOLVED", episode.GetProperty("status").GetString());
+        var finishedAt = episode.GetProperty("finishedAt").GetDateTimeOffset();
+        var expectedTime = application.Clock.GetLocalNow();
+        Assert.AreEqual(expectedTime.DateTime, finishedAt.DateTime);
+        Assert.AreEqual(expectedTime.Offset, finishedAt.Offset);
+        var from = Uri.EscapeDataString(expectedTime.AddMinutes(-1).ToString("O"));
+        var before = Uri.EscapeDataString(expectedTime.AddMinutes(1).ToString("O"));
+        var filtered = await GetAsync(agent, $"/api/customer-service/agents/receptions/completed?assistantConfigId=assistant-a&closedFrom={from}&closedBefore={before}");
+        Assert.AreEqual(1, filtered.GetProperty("episodes").GetArrayLength());
+        var excluded = await GetAsync(agent, $"/api/customer-service/agents/receptions/completed?assistantConfigId=assistant-a&closedFrom={before}");
+        Assert.AreEqual(0, excluded.GetProperty("episodes").GetArrayLength());
         var historical = await GetAsync(agent, AgentPath(id) + $"/episodes/{episodeId}/messages?afterSeq={visitorSent.GetProperty("seq").GetInt64()}&limit=1");
         Assert.AreEqual(sent.GetProperty("messageId").GetString(), historical.GetProperty("messages")[0].GetProperty("messageId").GetString());
         Assert.IsFalse(historical.GetProperty("hasMore").GetBoolean());
@@ -280,6 +290,12 @@ public sealed partial class WorkflowTests
         using var transcriptStream = archive.GetEntry("xl/worksheets/sheet2.xml")!.Open();
         var transcriptXml = await System.Xml.Linq.XDocument.LoadAsync(transcriptStream, System.Xml.Linq.LoadOptions.None, CancellationToken.None);
         StringAssert.Contains(transcriptXml.ToString(), "历史消息正文");
+        StringAssert.Contains(transcriptXml.ToString(), "消息时间(本地时间)");
+        StringAssert.Contains(transcriptXml.ToString(), expectedTime.LocalDateTime.ToString("O"));
+        using var metadataStream = archive.GetEntry("xl/worksheets/sheet3.xml")!.Open();
+        var metadataXml = await System.Xml.Linq.XDocument.LoadAsync(metadataStream, System.Xml.Linq.LoadOptions.None, CancellationToken.None);
+        StringAssert.Contains(metadataXml.ToString(), "导出时间(本地时间)");
+        StringAssert.Contains(metadataXml.ToString(), expectedTime.ToString("O"));
 
         await RequestAsync(visitor, id);
         var oldTimeline = await GetAsync(agent, AgentPath(id) + $"/episodes/{episodeId}/messages");
@@ -656,6 +672,9 @@ public sealed partial class WorkflowTests
         using var snapshot = JsonDocument.Parse(buffer.AsMemory(0, result.Count));
         Assert.AreEqual("snapshot", snapshot.RootElement.GetProperty("type").GetString());
         Assert.AreEqual("REQUESTED", snapshot.RootElement.GetProperty("data").GetProperty("episode").GetProperty("status").GetString());
+        var requestedAt = snapshot.RootElement.GetProperty("data").GetProperty("episode").GetProperty("requestedAt").GetDateTimeOffset();
+        Assert.AreEqual(application.Clock.GetLocalNow().DateTime, requestedAt.DateTime);
+        Assert.AreEqual(application.Clock.GetLocalNow().Offset, requestedAt.Offset);
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "测试完成", timeout.Token);
         var queryToken = Uri.EscapeDataString("Bearer " + Token("visitor"));
         using var querySocket = await client.ConnectAsync(
