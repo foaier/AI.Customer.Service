@@ -92,6 +92,11 @@ public sealed record ModelDelta(string? Text, string? ToolName = null, string? A
 public interface INotificationPort
 {
     /// <summary>
+    /// 部署级消息推送总开关；未启用时不登记即时群通知、不领取外发任务，也不访问外部网关。
+    /// </summary>
+    bool Enabled => false;
+
+    /// <summary>
     /// 返回真实可发送的任务类型，关闭时 Worker 不查相应任务。
     /// </summary>
     IReadOnlyCollection<string> SupportedKinds { get; }
