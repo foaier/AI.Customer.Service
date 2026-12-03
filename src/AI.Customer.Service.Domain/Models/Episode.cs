@@ -46,17 +46,17 @@ public sealed class Episode : ConversationAggregate
     public string? AgentId { get; set; }
 
     /// <summary>
-    /// 首次申请 UTC 时间。
+    /// 首次申请本地时间。
     /// </summary>
     public DateTime RequestedAt { get; set; }
 
     /// <summary>
-    /// 首次认领 UTC 时间。
+    /// 首次认领本地时间。
     /// </summary>
     public DateTime? ClaimedAt { get; set; }
 
     /// <summary>
-    /// 客服首条有效消息 UTC 时间。
+    /// 客服首条有效消息本地时间。
     /// </summary>
     public DateTime? FirstResponseAt { get; set; }
 
@@ -71,7 +71,7 @@ public sealed class Episode : ConversationAggregate
     public string? ResolutionReason { get; set; }
 
     /// <summary>
-    /// 取消或结束 UTC 时间。
+    /// 取消或结束本地时间。
     /// </summary>
     public DateTime? FinishedAt { get; set; }
 
