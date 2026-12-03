@@ -29,7 +29,7 @@ public sealed partial class WorkflowTests
         var id = created.GetProperty("sessionId").GetString()!;
         var credential = created.GetProperty("credential").GetString()!;
         Assert.AreEqual(43, credential.Length);
-        Assert.AreEqual(application.Clock.GetUtcNow().UtcDateTime.AddDays(7), created.GetProperty("expiresAt").GetDateTime());
+        Assert.AreEqual(application.Clock.GetLocalNow().LocalDateTime.AddDays(7), created.GetProperty("expiresAt").GetDateTime());
         using var guest = application.CreateClient();
         guest.DefaultRequestHeaders.Add("X-Conversation-Credential", credential);
         await GetAsync(guest, "/api/agent/history_detail?sessionId=" + id);
@@ -69,7 +69,7 @@ public sealed partial class WorkflowTests
         await using (var scope = application.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<CustomerServiceDbContext>();
-            (await db.Set<AnonymousConversationAccess>().SingleAsync()).RevokedAt = application.Clock.GetUtcNow().UtcDateTime;
+            (await db.Set<AnonymousConversationAccess>().SingleAsync()).RevokedAt = application.Clock.GetLocalNow().LocalDateTime;
             await db.SaveChangesAsync();
         }
         using (var revoked = await guest.GetAsync("/api/agent/history_detail?sessionId=" + id)) Assert.AreEqual(HttpStatusCode.Unauthorized, revoked.StatusCode);
