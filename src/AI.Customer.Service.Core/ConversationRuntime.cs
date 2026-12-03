@@ -9,7 +9,9 @@ namespace AI.Customer.Service.Core;
 /// </summary>
 /// <param name="conversations"> 本 owner 的仓储。 </param>
 /// <param name="transactions"> 客服与会话共享的短事务。 </param>
-/// <param name="clock"> 可替换的 UTC 时钟。 </param>
+/// <param name="clock">
+/// 可替换的本地时钟。
+/// </param>
 /// <param name="access"> 本 owner 的匿名授权与外部身份关系。 </param>
 public sealed class ConversationRuntime(IConversationRepository conversations, IUnitOfWork transactions, TimeProvider clock, IConversationAccessRepository access)
 {
@@ -32,7 +34,7 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
                 }
                 return existing;
             }
-            var now = clock.GetUtcNow().UtcDateTime;
+            var now = clock.GetLocalNow().LocalDateTime;
             var value = new Conversation
             {
                 Id = Guard.Text(id, "会话标识"),
@@ -81,7 +83,7 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
             {
                 throw BusinessException.Conflict("当前正在人工接待，请通过人工消息接口发送");
             }
-            var now = clock.GetUtcNow().UtcDateTime;
+            var now = clock.GetLocalNow().LocalDateTime;
             if (conversation.CurrentTurnId is not null && conversation.TurnLeaseUntil > now)
             {
                 throw BusinessException.Conflict("已有 AI 轮次正在生成");
@@ -128,12 +130,12 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
             var current = turn.Epoch == epoch && conversation.HumanEpisodeId is null && conversation.Epoch == epoch && conversation.CurrentTurnId == turnId;
             turn.Status = current ? state : "FENCED";
             turn.AssistantContent = current && state == "SUCCEEDED" ? Guard.Text(content, "模型回答", 65535) : null;
-            turn.CompletedAt = clock.GetUtcNow().UtcDateTime;
+            turn.CompletedAt = clock.GetLocalNow().LocalDateTime;
             turn.Version++;
             if (current && state == "SUCCEEDED")
             {
                 conversation.LastCompletedTurnId = turnId;
-                conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+                conversation.UpdatedAt = clock.GetLocalNow().LocalDateTime;
             }
             if (conversation.CurrentTurnId == turnId)
             {
@@ -221,7 +223,7 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
     {
         if (actor.GuestConversationId is null) return;
         var grant = await access.GuestAsync(value.Scope, ct);
-        if (grant is null || grant.PrincipalId != actor.AccountId || grant.RevokedAt is not null || grant.ExpiresAt <= clock.GetUtcNow().UtcDateTime)
+        if (grant is null || grant.PrincipalId != actor.AccountId || grant.RevokedAt is not null || grant.ExpiresAt <= clock.GetLocalNow().LocalDateTime)
             throw BusinessException.Forbidden("匿名会话凭据已失效，请开始新的咨询");
     }
 
