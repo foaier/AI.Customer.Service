@@ -26,12 +26,12 @@ public sealed class AiTurn : ConversationAggregate
     public string Status { get; set; } = "RUNNING";
 
     /// <summary>
-    /// 生成开始 UTC 时间
+    /// 生成开始本地时间
     /// </summary>
     public DateTime CreatedAt { get; set; }
 
     /// <summary>
-    /// 完成或失败 UTC 时间
+    /// 完成或失败本地时间
     /// </summary>
     public DateTime? CompletedAt { get; set; }
 
