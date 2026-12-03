@@ -36,7 +36,7 @@ public sealed class HumanMessage : ConversationAggregate
     public string Content { get; set; } = "";
 
     /// <summary>
-    /// 首次保存 UTC 时间。
+    /// 首次保存本地时间。
     /// </summary>
     public DateTime CreatedAt { get; set; }
 }
