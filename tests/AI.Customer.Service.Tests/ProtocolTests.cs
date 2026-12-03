@@ -152,8 +152,8 @@ public sealed class ProtocolTests
         var config = scope.ServiceProvider.GetRequiredService<IConfigurationRepository>();
         config.AddChatNotification(new ChatNotificationConfiguration { Id = "chat", Enabled = true });
         await scope.ServiceProvider.GetRequiredService<AI.Customer.Service.Infrastructure.Persistence.CustomerServiceDbContext>().SaveChangesAsync();
-        var adapter = new NotificationHttpAdapter(http, Options.Create(new NotificationOptions { Endpoint = "https://gateway.invalid" }),
-            scope.ServiceProvider.GetRequiredService<IConfigurationRepository>(), scope.ServiceProvider.GetRequiredService<IReceptionRepository>(), scope.ServiceProvider.GetRequiredService<ISecretCipher>());
+        var adapter = new NotificationHttpAdapter(http, Options.Create(new NotificationOptions { Enabled = true, Endpoint = "https://gateway.invalid" }),
+            scope.ServiceProvider.GetRequiredService<IConfigurationRepository>(), scope.ServiceProvider.GetRequiredService<IReceptionRepository>());
         var task = new ReliableTask { Kind = "EMAIL", EventKey = "followup:ticket-a", Payload = "{}" };
         await Assert.ThrowsExactlyAsync<NotificationDeliveryException>(() => adapter.SendAsync(task, default));
         accepted = true;
