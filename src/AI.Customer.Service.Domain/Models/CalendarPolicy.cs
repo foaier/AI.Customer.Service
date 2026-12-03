@@ -3,7 +3,7 @@ using AI.Customer.Service.Common;
 namespace AI.Customer.Service.Domain.Models;
 
 /// <summary>
-/// 组织级营业日历，只影响新等待周期，既有 UTC 期限保持冻结
+/// 组织级营业日历，只影响新等待周期，既有本地时间期限保持冻结
 /// </summary>
 public sealed class CalendarPolicy : Aggregate
 {
@@ -70,13 +70,14 @@ public sealed class CalendarPolicy : Aggregate
     }
 
     /// <summary>
-    /// 根据实际 UTC 时刻计算当前营业和下次营业，不由模型推算
+    /// 根据实际本地时刻计算当前营业和下次营业，不由模型推算
     /// </summary>
-    public CalendarWindow Evaluate(DateTime utc)
+    public CalendarWindow Evaluate(DateTime localTime)
     {
         Validate();
         var zone = TimeZoneInfo.FindSystemTimeZoneById(Zone);
-        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone);
+        var serverTime = LocalTime.Normalize(localTime);
+        var local = TimeZoneInfo.ConvertTime(serverTime, zone);
         var day = DateOnly.FromDateTime(local);
         var now = TimeOnly.FromDateTime(local);
         var slots = EffectiveSlots();
@@ -93,11 +94,11 @@ public sealed class CalendarPolicy : Aggregate
                     {
                         closes = ParseTime(slots[++index].Closes);
                     }
-                    return new(true, ToUtc(day, opens, zone), ToUtc(day, closes, zone), CalendarVersion);
+                    return new(true, ToLocal(day, opens, zone), ToLocal(day, closes, zone), CalendarVersion);
                 }
                 if (now < opens)
                 {
-                    return new(false, ToUtc(day, opens, zone), DateTime.SpecifyKind(utc, DateTimeKind.Utc), CalendarVersion);
+                    return new(false, ToLocal(day, opens, zone), serverTime, CalendarVersion);
                 }
             }
         }
@@ -106,7 +107,7 @@ public sealed class CalendarPolicy : Aggregate
             var next = day.AddDays(offset);
             if (IsWorking(next))
             {
-                return new(false, ToUtc(next, ParseTime(slots[0].Opens), zone), DateTime.SpecifyKind(utc, DateTimeKind.Utc), CalendarVersion);
+                return new(false, ToLocal(next, ParseTime(slots[0].Opens), zone), serverTime, CalendarVersion);
             }
         }
         throw BusinessException.Invalid("日历未来三年没有营业日");
@@ -157,10 +158,10 @@ public sealed class CalendarPolicy : Aggregate
     public IReadOnlyList<int> EffectiveWorkingDays() => (WorkingDays ?? [1, 2, 3, 4, 5]).Order().ToArray();
 
     /// <summary>
-    /// 把指定营业边界按日历时区转换为 UTC。
+    /// 把指定营业边界按日历时区转换为本地时间。
     /// </summary>
-    private static DateTime ToUtc(DateOnly date, TimeOnly time, TimeZoneInfo zone) =>
-        TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(time), zone);
+    private static DateTime ToLocal(DateOnly date, TimeOnly time, TimeZoneInfo zone) =>
+        TimeZoneInfo.ConvertTime(date.ToDateTime(time), zone, TimeZoneInfo.Local);
 
     /// <summary>
     /// 解析领域校验已接受的当地时分格式。
@@ -183,7 +184,11 @@ public sealed record CalendarTimeSlot(string Opens, string Closes);
 /// 一份不可变日历快照计算的营业窗口。
 /// </summary>
 /// <param name="Open"> 当前是否营业。 </param>
-/// <param name="NextOpensAt"> 下次开门 UTC 时间。 </param>
-/// <param name="ClosesAt"> 当天闭门 UTC 时间。 </param>
+/// <param name="NextOpensAt">
+/// 下次开门本地时间。
+/// </param>
+/// <param name="ClosesAt">
+/// 当天闭门本地时间。
+/// </param>
 /// <param name="Version"> 业务日历版本。 </param>
 public sealed record CalendarWindow(bool Open, DateTime NextOpensAt, DateTime ClosesAt, string Version);
