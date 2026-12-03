@@ -36,7 +36,7 @@ public sealed class FollowupResponse : ConversationAggregate
     public DeliveryState State { get; set; } = DeliveryState.PENDING;
 
     /// <summary>
-    /// 首次回复 UTC 时间。
+    /// 首次回复本地时间。
     /// </summary>
     public DateTime CreatedAt { get; set; }
 }
