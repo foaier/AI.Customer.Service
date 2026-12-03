@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Clock3, History, RefreshCw, Search, X } from "lucide-react";
 import { request } from "@/shared/api/client";
+import { withLocalOffset } from "@/shared/lib/date-time";
 import type { Assistant, Episode, HumanMessage } from "@/shared/types/customer-service";
 
 type CompletedPage = { episodes: Episode[]; page: number; size: number; hasMore: boolean };
@@ -35,8 +36,8 @@ export default function ReceptionHistoryPage({ assistant }: { assistant: Assista
         try {
             const query = new URLSearchParams({ assistantConfigId: assistantId, page: String(page), size: "50" });
             if (applied.email) query.set("email", applied.email);
-            if (applied.closedFrom) query.set("closedFrom", new Date(applied.closedFrom).toISOString());
-            if (applied.closedBefore) query.set("closedBefore", new Date(applied.closedBefore).toISOString());
+            if (applied.closedFrom) query.set("closedFrom", withLocalOffset(applied.closedFrom));
+            if (applied.closedBefore) query.set("closedBefore", withLocalOffset(applied.closedBefore));
             const result = await request<CompletedPage>(`/customer-service/agents/receptions/completed?${query}`);
             setEpisodes(result.episodes || []);
             setHasMore(result.hasMore === true);
