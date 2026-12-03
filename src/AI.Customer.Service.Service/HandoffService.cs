@@ -12,14 +12,18 @@ namespace AI.Customer.Service.Service;
 /// 转人工申请和建议确认的应用编排，分类在事务外、路由冻结在事务内。
 /// </summary>
 /// <param name="repository"> 客服申请 owner。 </param>
-/// <param name="configuration"> 本地路由 owner。 </param>
+/// <param name="configuration">
+/// 本地路由 owner。
+/// </param>
 /// <param name="transactions"> 共享事务。 </param>
 /// <param name="runtime"> Conversation 回复权端口。 </param>
 /// <param name="model"> 主题语义分类端口。 </param>
 /// <param name="conversations"> 最小真实历史端口。 </param>
 /// <param name="journal"> 幂等回执及可靠事件。 </param>
 /// <param name="waitingService"> 同事务保存访客确认的联系方式。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 /// <param name="options"> 建议有效期规则。 </param>
 /// <param name="notifications"> 新申请同事务登记即时通知。 </param>
 public sealed class HandoffService(IReceptionRepository repository, IConfigurationRepository configuration, IUnitOfWork transactions,
@@ -67,7 +71,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
     public async Task<List<Proposal>> PendingAsync(Scope scope, CancellationToken ct)
     {
         var conversation = await runtime.RequireAsync(scope, ct);
-        return (await repository.PendingAsync(scope, clock.GetUtcNow().UtcDateTime, ct))
+        return (await repository.PendingAsync(scope, clock.GetLocalNow().LocalDateTime, ct))
             .Where(p => conversation.HumanEpisodeId is null && p.Epoch == conversation.Epoch).ToList();
     }
 
@@ -96,7 +100,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
             }
             var proposal = await repository.ProposalAsync(scope, proposalId, ct) ?? throw BusinessException.Forbidden("建议不存在");
             Guard.Version(command.ExpectedProposalVersion, proposal.Version);
-            if (proposal.Status != ProposalStatus.PENDING || proposal.ExpiresAt <= clock.GetUtcNow().UtcDateTime)
+            if (proposal.Status != ProposalStatus.PENDING || proposal.ExpiresAt <= clock.GetLocalNow().LocalDateTime)
             {
                 throw BusinessException.Conflict("建议已处理或过期");
             }
@@ -141,7 +145,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
             {
                 return null;
             }
-            var pending = (await repository.PendingAsync(scope, clock.GetUtcNow().UtcDateTime, ct)).Where(p => p.Epoch == epoch).ToList();
+            var pending = (await repository.PendingAsync(scope, clock.GetLocalNow().LocalDateTime, ct)).Where(p => p.Epoch == epoch).ToList();
             if (pending.Count > 0)
             {
                 return pending[0];
@@ -152,7 +156,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
             proposal.ReasonCode = reason;
             proposal.Confidence = confidence;
             proposal.UserFacingReason = explanation;
-            proposal.CreatedAt = clock.GetUtcNow().UtcDateTime;
+            proposal.CreatedAt = clock.GetLocalNow().LocalDateTime;
             proposal.ExpiresAt = proposal.CreatedAt.AddMinutes(options.Value.ProposalTtlMinutes);
             repository.AddProposal(proposal);
             await journal.EnqueueAsync(scope, conversation.PrincipalId, "", "EVENT", "proposal:" + proposal.Id,
@@ -180,7 +184,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
         episode.Category = classification.Category;
         episode.ConfigVersion = config.Version;
         episode.ClassificationSource = classification.Source;
-        episode.RequestedAt = clock.GetUtcNow().UtcDateTime;
+        episode.RequestedAt = clock.GetLocalNow().LocalDateTime;
         episode.TraceId = trace;
         await runtime.TakeHumanAsync(scope, episode.Id, ct);
         repository.Add(episode);
