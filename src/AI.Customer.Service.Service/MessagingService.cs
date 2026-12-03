@@ -15,7 +15,9 @@ namespace AI.Customer.Service.Service;
 /// <param name="transactions"> 共享事务。 </param>
 /// <param name="runtime"> 回复权端口。 </param>
 /// <param name="access"> 成员准入。 </param>
-/// <param name="clock"> UTC 时钟。 </param>
+/// <param name="clock">
+/// 本地时钟。
+/// </param>
 public sealed class MessagingService(IConversationRepository conversations, IReceptionRepository reception, IUnitOfWork transactions,
     ConversationRuntime runtime, AccessService access, TimeProvider clock)
 {
@@ -38,12 +40,12 @@ public sealed class MessagingService(IConversationRepository conversations, IRec
                 }
                 return new SendResult(View(prior), false);
             }
-            if (episode.Status == EpisodeStatus.ACTIVE && episode.AutoCloseAt is not null && episode.AutoCloseAt <= clock.GetUtcNow().UtcDateTime)
+            if (episode.Status == EpisodeStatus.ACTIVE && episode.AutoCloseAt is not null && episode.AutoCloseAt <= clock.GetLocalNow().LocalDateTime)
             {
                 episode.Status = ReceptionRules.Transition(episode.Status, "RESOLVE");
                 episode.AutoCloseAt = null;
                 episode.ResolutionReason = "VISITOR_INACTIVE_5M";
-                episode.FinishedAt = clock.GetUtcNow().UtcDateTime;
+                episode.FinishedAt = clock.GetLocalNow().LocalDateTime;
                 episode.Version++;
                 await runtime.ResumeAiAsync(scope, episode.Id, ct);
                 return new SendResult(null, true);
@@ -66,7 +68,7 @@ public sealed class MessagingService(IConversationRepository conversations, IRec
             message.SenderId = actor.AccountId;
             message.ClientMsgId = command.ClientMsgId;
             message.Content = command.Content;
-            message.CreatedAt = clock.GetUtcNow().UtcDateTime;
+            message.CreatedAt = clock.GetLocalNow().LocalDateTime;
             conversations.AddMessage(message);
             if (agent && episode.Status == EpisodeStatus.CLAIMED)
             {
