@@ -10,7 +10,7 @@ public sealed class AnonymousConversationAccess : ConversationAggregate
     /// </summary>
     public string CredentialHash { get; set; } = "";
     /// <summary>
-    /// 固定七天有效期，UTC。
+    /// 固定七天有效期，本地时间。
     /// </summary>
     public DateTime ExpiresAt { get; set; }
     /// <summary>
@@ -33,7 +33,7 @@ public sealed class ConversationExternalIdentity : ConversationAggregate
     /// </summary>
     public string ExternalAuthId { get; set; } = "";
     /// <summary>
-    /// 首次成功绑定的 UTC 时间。
+    /// 首次成功绑定的本地时间。
     /// </summary>
     public DateTime BoundAt { get; set; }
 }
