@@ -3,8 +3,8 @@ namespace AI.Customer.Service.Domain.Models;
 /// <summary>
 /// 新转人工申请的不可变通知快照；不包含用户资料、外部身份或供应商密钥。
 /// </summary>
-public sealed record HandoffNotificationSnapshot(string Provider, string NotificationCategory, string? ChatId,
-    string BaseUrl, string PublicBaseUrl, DateTime RequestedAt, string? Language, string? Summary, string? AiReply,
+public sealed record HandoffNotificationSnapshot(string Provider, string NotificationCategory,
+    string PublicBaseUrl, DateTime RequestedAt, string? Language, string? Summary, string? AiReply,
     string? ContactEmail = null)
 {
     /// <summary>
