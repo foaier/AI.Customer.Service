@@ -23,14 +23,14 @@ public sealed class CalendarPolicyTests
             Slots = [new("09:00", "12:00"), new("13:00", "17:00")]
         };
 
-        var lunchBreak = policy.Evaluate(new DateTime(2026, 11, 23, 4, 30, 0, DateTimeKind.Utc));
+        var lunchBreak = policy.Evaluate(new DateTimeOffset(2026, 11, 23, 12, 30, 0, TimeSpan.FromHours(8)).LocalDateTime);
         Assert.IsFalse(lunchBreak.Open);
-        Assert.AreEqual(new DateTime(2026, 11, 23, 5, 0, 0, DateTimeKind.Utc), lunchBreak.NextOpensAt);
-        Assert.AreEqual(new DateTime(2026, 11, 23, 4, 30, 0, DateTimeKind.Utc), lunchBreak.ClosesAt);
+        Assert.AreEqual(new DateTimeOffset(2026, 11, 23, 13, 0, 0, TimeSpan.FromHours(8)).LocalDateTime, lunchBreak.NextOpensAt);
+        Assert.AreEqual(new DateTimeOffset(2026, 11, 23, 12, 30, 0, TimeSpan.FromHours(8)).LocalDateTime, lunchBreak.ClosesAt);
 
-        var nonWorkingDay = policy.Evaluate(new DateTime(2026, 11, 24, 3, 0, 0, DateTimeKind.Utc));
+        var nonWorkingDay = policy.Evaluate(new DateTimeOffset(2026, 11, 24, 11, 0, 0, TimeSpan.FromHours(8)).LocalDateTime);
         Assert.IsFalse(nonWorkingDay.Open);
-        Assert.AreEqual(new DateTime(2026, 11, 30, 1, 0, 0, DateTimeKind.Utc), nonWorkingDay.NextOpensAt);
+        Assert.AreEqual(new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.FromHours(8)).LocalDateTime, nonWorkingDay.NextOpensAt);
     }
 
     /// <summary>
@@ -45,10 +45,10 @@ public sealed class CalendarPolicyTests
             Slots = [new("09:00", "12:00"), new("12:00", "17:00")]
         };
 
-        var window = policy.Evaluate(new DateTime(2026, 11, 23, 2, 0, 0, DateTimeKind.Utc));
+        var window = policy.Evaluate(new DateTimeOffset(2026, 11, 23, 10, 0, 0, TimeSpan.FromHours(8)).LocalDateTime);
 
         Assert.IsTrue(window.Open);
-        Assert.AreEqual(new DateTime(2026, 11, 23, 9, 0, 0, DateTimeKind.Utc), window.ClosesAt);
+        Assert.AreEqual(new DateTimeOffset(2026, 11, 23, 17, 0, 0, TimeSpan.FromHours(8)).LocalDateTime, window.ClosesAt);
     }
 
     /// <summary>
