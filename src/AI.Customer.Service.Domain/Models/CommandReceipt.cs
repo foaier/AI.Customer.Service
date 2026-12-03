@@ -6,7 +6,7 @@ namespace AI.Customer.Service.Domain.Models;
 public sealed class CommandReceipt : ConversationAggregate
 {
     /// <summary>
-    /// 首次成功命令的 UTC 审计时间，重放不更新
+    /// 首次成功命令的本地审计时间，重放不更新
     /// </summary>
     public DateTime CreatedAt { get; set; }
 
