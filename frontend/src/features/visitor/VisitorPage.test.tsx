@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import VisitorPage from "./VisitorPage";
 import { post, request, streamChat } from "@/shared/api/client";
 
-vi.mock("@/shared/api/client", () => ({ post: vi.fn(), request: vi.fn(), streamChat: vi.fn(), realtimeUrl: vi.fn() }));
-vi.mock("@/shared/auth/client", () => ({ getAccessToken: vi.fn() }));
+vi.mock("@/shared/api/client", () => ({ post: vi.fn(), request: vi.fn(), streamChat: vi.fn() }));
+vi.mock("@/shared/realtime/visitorConnection", () => ({ connectVisitorRealtime: vi.fn(() => () => undefined) }));
 
 const payloadKey = "cs.handoff.payload.assistant-a.conversation-a";
 const pending = {
