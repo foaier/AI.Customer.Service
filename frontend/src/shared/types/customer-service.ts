@@ -3,7 +3,6 @@ export type Assistant = {
     assistantConfigId?: string;
     configId?: string;
     name: string;
-    bventId?: string | null;
 };
 
 export function getAssistantId(assistant: Assistant): string {
@@ -23,7 +22,6 @@ export type Episode = {
     scope: {
         conversationId: string;
         assistantConfigId: string;
-        bventId?: string | null;
     };
     episodeId: string;
     status: "REQUESTED" | "CLAIMED" | "ACTIVE" | "RESOLVED" | "CANCELLED";
