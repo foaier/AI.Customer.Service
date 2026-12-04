@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Clock3, History, RefreshCw, Search, X } from "lucide-react";
 import { request } from "@/shared/api/client";
 import { withLocalOffset } from "@/shared/lib/date-time";
+import { useFocusScope } from "@/shared/lib/useFocusScope";
 import type { Assistant, Episode, HumanMessage } from "@/shared/types/customer-service";
 
 type CompletedPage = { episodes: Episode[]; page: number; size: number; hasMore: boolean };
@@ -24,6 +25,8 @@ export default function ReceptionHistoryPage({ assistant }: { assistant: Assista
     const [episodes, setEpisodes] = useState<Episode[]>([]);
     const [hasMore, setHasMore] = useState(false);
     const [selected, setSelected] = useState<Episode | null>(null);
+    const modalRef = useRef<HTMLElement>(null);
+    useFocusScope(modalRef, Boolean(selected), () => setSelected(null));
     const [messages, setMessages] = useState<HumanMessage[]>([]);
     const [messagesMore, setMessagesMore] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -255,7 +258,9 @@ export default function ReceptionHistoryPage({ assistant }: { assistant: Assista
                     }}
                 >
                     <section
+                        ref={modalRef}
                         className="records-modal"
+                        tabIndex={-1}
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="history-detail-title"
