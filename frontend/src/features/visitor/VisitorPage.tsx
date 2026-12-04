@@ -14,8 +14,8 @@ import {
     UserRound,
     X,
 } from "lucide-react";
-import { getAccessToken } from "@/shared/auth/client";
-import { post, realtimeUrl, request, streamChat } from "@/shared/api/client";
+import { post, request, streamChat } from "@/shared/api/client";
+import { connectVisitorRealtime } from "@/shared/realtime/visitorConnection";
 import type { Assistant, Episode, HumanMessage, Proposal, Waiting } from "@/shared/types/customer-service";
 
 type ChatMessage = { id: string; role: "user" | "assistant" | "agent" | "system"; text: string; pending?: boolean };
@@ -85,6 +85,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     const [offlineSubmissionSaved, setOfflineSubmissionSaved] = useState(false);
     const [pageVisible, setPageVisible] = useState(() => document.visibilityState === "visible");
     const listRef = useRef<HTMLDivElement>(null);
+    const followLatest = useRef(true);
     const sequence = useRef(0);
     const messageNonce = useRef(0);
     const initializedAssistant = useRef("");
@@ -109,7 +110,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     }, []);
 
     const loadEpisode = useCallback(
-        async (id: string) => {
+        async (id: string, afterSeq = 0) => {
             const latest = await request<{ episode: Episode | null }>(
                 `/customer-service/conversations/${encodeURIComponent(id)}/handoffs/latest`,
             );
@@ -151,7 +152,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
             setSurvey(surveyState.survey);
             if (current && openStatuses.includes(current.status)) {
                 const timeline = await request<{ messages: HumanMessage[] }>(
-                    `/customer-service/conversations/${encodeURIComponent(id)}/messages?afterSeq=0&limit=100`,
+                    `/customer-service/conversations/${encodeURIComponent(id)}/messages?afterSeq=${afterSeq}&limit=100`,
                 );
                 addHumanMessages(timeline.messages || []);
             }
@@ -206,7 +207,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     }, []);
 
     useEffect(() => {
-        listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+        if (followLatest.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "instant" });
     }, [messages, proposals, notice]);
 
     useEffect(() => {
@@ -223,54 +224,23 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
 
     useEffect(() => {
         if (!conversationId || !episodeStatus || !openStatuses.includes(episodeStatus)) return;
-        let disposed = false;
-        let socket: WebSocket | null = null;
-        let reconnectTimer = 0;
-        let retry = 0;
-        const connect = async () => {
-            try {
-                const token = await getAccessToken();
-                if (disposed) return;
-                socket = new WebSocket(
-                    realtimeUrl({
-                        authorization: `Bearer ${token}`,
-                        agent: false,
-                        conversationId,
-                        assistantConfigId: assistantId,
-                        afterSeq: sequence.current,
-                    }),
-                );
-                socket.onopen = () => {
-                    retry = 0;
-                };
-                socket.onmessage = (event) => {
-                    const frame = JSON.parse(String(event.data));
-                    if (frame.type !== "snapshot") return;
-                    const data = frame.data as {
-                        episode?: Episode;
-                        waiting?: Waiting;
-                        proposals?: Proposal[];
-                        timeline?: { messages: HumanMessage[] };
-                    };
-                    if (data.episode) setEpisode(data.episode);
-                    if (data.waiting) setWaiting(data.waiting);
-                    if (data.proposals) setProposals(data.proposals);
-                    if (data.timeline?.messages) addHumanMessages(data.timeline.messages);
-                };
-                socket.onclose = () => {
-                    if (!disposed) reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** retry++, 15000));
-                };
-            } catch {
-                if (!disposed) reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** retry++, 15000));
-            }
+        let refreshTimer = 0;
+        const refresh = () => {
+            window.clearTimeout(refreshTimer);
+            refreshTimer = window.setTimeout(() => {
+                void loadEpisode(conversationId, sequence.current).catch(() => undefined);
+            }, 200);
         };
-        void connect();
+        const disconnect = connectVisitorRealtime(conversationId, {
+            onConversationChanged: refresh,
+            onConnected: refresh,
+            onAccessRevoked: () => setError("会话实时授权已失效，请刷新会话。"),
+        });
         return () => {
-            disposed = true;
-            window.clearTimeout(reconnectTimer);
-            socket?.close();
+            window.clearTimeout(refreshTimer);
+            disconnect();
         };
-    }, [conversationId, episodeStatus, assistantId, addHumanMessages]);
+    }, [conversationId, episodeStatus, loadEpisode]);
 
     const resetSession = async () => {
         setMessages([]);
@@ -303,6 +273,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
         event.preventDefault();
         const text = input.trim();
         if (!text || sending || !conversationId) return;
+        followLatest.current = true;
         setInput("");
         setError("");
         setSending(true);
@@ -339,7 +310,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                         userInput: text,
                         businessType: "event-assistant",
                         extensions: {
-                            "event-assistant": { assistantConfigId: assistantId, bventId: assistant.bventId || "" },
+                            "event-assistant": { assistantConfigId: assistantId },
                         },
                         isReconnect: false,
                         speechEnabled: false,
@@ -404,6 +375,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
             );
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "消息发送失败");
+            setInput(text);
             setMessages((current) =>
                 current.map((item) =>
                     item.id === replyId ? { ...item, pending: false, text: "这条消息暂时没有发送成功。" } : item,
@@ -607,7 +579,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     };
 
     const onComposerKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-        if (event.key === "Enter" && !event.shiftKey) {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
         }
@@ -676,7 +648,16 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                             <Plus size={18} />
                         </button>
                     </div>
-                    <div ref={listRef} className="chat-thread" role="log" aria-live="polite">
+                    <div
+                        ref={listRef}
+                        className="chat-thread"
+                        role="log"
+                        aria-live="polite"
+                        onScroll={(event) => {
+                            const el = event.currentTarget;
+                            followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+                        }}
+                    >
                         {loading ? (
                             <div className="thread-loading">
                                 <span className="loader" />
