@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/app/App";
@@ -68,5 +69,27 @@ describe("application routing and session setup", () => {
 
         expect(await screen.findByText("会话记录测试页面")).toBeInTheDocument();
         expect(screen.getByRole("link", { name: /会话记录/ })).toHaveAttribute("aria-current", "page");
+    });
+
+    it("opens an accessible workspace menu and closes it after navigation", async () => {
+        const user = userEvent.setup();
+        renderApp("/b/inbox");
+        await screen.findByText("在线接待测试页面");
+        await user.click(screen.getByRole("button", { name: "打开导航" }));
+        expect(screen.getByRole("dialog", { name: "工作台导航" })).toBeInTheDocument();
+        await user.click(screen.getByRole("dialog").querySelector("a[href='/b/followups']")!);
+        expect(await screen.findByText("邮件跟进测试页面")).toBeInTheDocument();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("closes the mobile navigation on Escape and restores the trigger focus", async () => {
+        const user = userEvent.setup();
+        renderApp("/b/inbox");
+        await screen.findByText("在线接待测试页面");
+        const trigger = screen.getByRole("button", { name: "打开导航" });
+        await user.click(trigger);
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
     });
 });
