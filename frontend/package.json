@@ -15,11 +15,13 @@
         "test": "vitest run",
         "test:watch": "vitest",
         "test:browser": "node ../tests/browser/run.mjs",
+        "test:quartz-browser": "node ../tests/browser/quartz.mjs",
         "test:frontend": "node ../tests/browser/frontend.mjs",
         "test:migrations": "node ../tests/migrations/backend-contracts.mjs",
         "format:sql": "node ../scripts/format-sql.mjs"
     },
     "dependencies": {
+        "@microsoft/signalr": "^10.0.11",
         "lucide-react": "^0.468.0",
         "react": "^19.1.1",
         "react-dom": "^19.1.1",
