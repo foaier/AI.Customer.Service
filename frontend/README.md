@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-默认地址为 `http://localhost:5173`。`.env.example` 中的 `VITE_BACKEND_URL` 指向本地 API，默认 `http://localhost:5180`。Vite 将 `/api` 和 `/auth` 转发到 API，并代理人工客服 WebSocket。
+默认地址为 `http://localhost:5173`。`.env.example` 中的 `VITE_BACKEND_URL` 指向本地 API，默认 `http://localhost:5180`。Vite 将 `/api`、`/auth` 和 `/hubs` 转发到 API。
 
 ## 工程结构
 
@@ -36,7 +36,7 @@ src/
 - B 端邮件跟进：`/b/followups`。
 - B 端分组和营业时间：`/b/settings`。
 
-登录使用部署提供的 `/auth/js/auth-loader.js` 同源统一登录组件。生产环境需由同源网关转发 `/api`、`/auth` 和 `/api/customer-service/realtime/ws` 到 .NET API；身份、组织和客服权限仍由服务端校验。
+登录使用部署提供的 `/auth/js/auth-loader.js` 同源统一登录组件。生产环境需由同源网关转发 `/api`、`/auth` 和 `/hubs` 到 .NET API；身份、组织和客服权限仍由服务端校验。SignalR WebSocket URL 中的 `access_token` 查询值必须在反向代理和访问日志中脱敏。
 
 ## 构建
 
