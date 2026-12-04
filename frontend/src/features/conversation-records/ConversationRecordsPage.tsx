@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Eye, FileSpreadsheet, MessageSquareText, X } from "lucide-react";
 import { ApiError, request, requestFile } from "@/shared/api/client";
 import type { Assistant } from "@/shared/types/customer-service";
+import { useFocusScope } from "@/shared/lib/useFocusScope";
 
 type ExportMessage = { id: string; role: string; content: string; createdAt?: string | null };
 type HumanExportMessage = { messageId: string; senderRole: string; content: string; createdAt: string };
 type ConversationRecord = {
     conversationId: string;
-    bventId?: string | null;
     aiMessages: ExportMessage[];
     humanMessages: HumanExportMessage[];
     humanMessagesTruncated: boolean;
@@ -41,6 +41,8 @@ export default function ConversationRecordsPage({ assistant }: { assistant: Assi
     const [records, setRecords] = useState<ConversationRecord[]>([]);
     const [hasMore, setHasMore] = useState(false);
     const [selected, setSelected] = useState<ConversationRecord | null>(null);
+    const modalRef = useRef<HTMLElement>(null);
+    useFocusScope(modalRef, Boolean(selected), () => setSelected(null));
     const [loading, setLoading] = useState(true);
     const [exporting, setExporting] = useState(false);
     const [error, setError] = useState("");
@@ -252,7 +254,9 @@ export default function ConversationRecordsPage({ assistant }: { assistant: Assi
                     }}
                 >
                     <section
+                        ref={modalRef}
                         className="records-modal"
+                        tabIndex={-1}
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="record-detail-title"
