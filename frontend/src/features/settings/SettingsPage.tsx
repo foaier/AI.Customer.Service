@@ -356,7 +356,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                                             </div>
                                         </div>
                                         <div className="group-route">
-                                            <label htmlFor={`route-${group.category}`}>该类别由哪个组接待</label>
+                                            <label htmlFor={`route-${group.category}`}>接待组</label>
                                             <select
                                                 id={`route-${group.category}`}
                                                 value={routeDraft[group.category] || ""}
