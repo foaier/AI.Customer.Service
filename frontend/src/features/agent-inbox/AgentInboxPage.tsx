@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
-    Activity,
+    ArrowLeft,
+    Search,
+    X,
     ArrowDownLeft,
     ArrowUpRight,
     BellRing,
@@ -15,13 +17,16 @@ import {
     RefreshCw,
     Send,
     ShieldCheck,
+    PanelRight,
     UserRound,
     UsersRound,
 } from "lucide-react";
-import { getAccessToken } from "@/shared/auth/client";
-import { ApiError, post, realtimeUrl, request } from "@/shared/api/client";
-import type { AgentSnapshot, Assistant, Episode, HumanMessage, InboxSummary } from "@/shared/types/customer-service";
+import { ApiError, post, request } from "@/shared/api/client";
+import { subscribeAgentRealtime } from "@/shared/realtime/agentConnection";
+import type { Assistant, Episode, HumanMessage, InboxSummary } from "@/shared/types/customer-service";
 import { useEpisodePreviews } from "@/features/agent-inbox/useEpisodePreviews";
+import { useFocusScope } from "@/shared/lib/useFocusScope";
+import { Link } from "react-router-dom";
 
 type AgentMessage = {
     id: string;
@@ -49,10 +54,18 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
     const [episodes, setEpisodes] = useState<Episode[]>([]);
     const [selected, setSelected] = useState<Episode | null>(null);
     const [messages, setMessages] = useState<AgentMessage[]>([]);
-    const [readyEpisodeId, setReadyEpisodeId] = useState("");
     const [availability, setAvailability] = useState<Availability | null>(null);
     const [inboxSummary, setInboxSummary] = useState<InboxSummary | null>(null);
     const [input, setInput] = useState("");
+    const [search, setSearch] = useState("");
+    const [filter, setFilter] = useState("ALL");
+    const [conversationLoading, setConversationLoading] = useState(false);
+    const [showDetails, setShowDetails] = useState(false);
+    const detailsRef = useRef<HTMLElement>(null);
+    useFocusScope(detailsRef, showDetails, () => setShowDetails(false));
+    const drafts = useRef(new Map<string, string>());
+    const inputRef = useRef<HTMLTextAreaElement>(null);
+    const followLatest = useRef(true);
     const [busy, setBusy] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState("");
@@ -62,7 +75,6 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
     const textNonce = useRef(0);
     const selectedRef = useRef<Episode | null>(null);
     const selectionGeneration = useRef(0);
-    const inboxToken = useRef("");
     const queueRefreshTimer = useRef(0);
     const queueRevision = useRef(0);
     const loadRequest = useRef(0);
@@ -71,9 +83,6 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
     const openedLink = useRef("");
     const [pageVisible, setPageVisible] = useState(() => document.visibilityState === "visible");
     const previews = useEpisodePreviews(episodes);
-    const selectedEpisodeId = selected?.episodeId;
-    const selectedConversationId = selected?.scope.conversationId;
-    const selectedStatus = selected?.status;
 
     const syncSelection = useCallback((queue: Episode[]) => {
         const current = selectedRef.current;
@@ -107,7 +116,6 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                 if (revision !== queueRevision.current) return;
                 setEpisodes(queue.episodes || []);
                 if (summary) {
-                    inboxToken.current = summary.changeToken;
                     setInboxSummary(summary);
                 }
                 syncSelection(queue.episodes || []);
@@ -154,8 +162,11 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
             const generation = ++selectionGeneration.current;
             selectedRef.current = episode;
             setSelected(episode);
+            setShowDetails(false);
+            setInput(drafts.current.get(episode.episodeId) || "");
+            followLatest.current = true;
+            setConversationLoading(activeStatuses.includes(episode.status));
             setMessages([]);
-            setReadyEpisodeId("");
             lastSeq.current = 0;
             if (!activeStatuses.includes(episode.status)) return;
             try {
@@ -176,10 +187,11 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                     })),
                 );
                 receiveTimeline(timeline.messages || []);
-                setReadyEpisodeId(episode.episodeId);
             } catch (reason) {
                 if (generation === selectionGeneration.current)
                     setError(reason instanceof Error ? reason.message : "会话读取失败");
+            } finally {
+                if (generation === selectionGeneration.current) setConversationLoading(false);
             }
         },
         [receiveTimeline],
@@ -198,6 +210,13 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
     }, [episodes, assistantId, query, loadConversation]);
 
     useEffect(() => {
+        const desktop = window.matchMedia("(min-width: 1440px)");
+        const closeDetails = () => { if (desktop.matches) setShowDetails(false); };
+        desktop.addEventListener("change", closeDetails);
+        return () => desktop.removeEventListener("change", closeDetails);
+    }, []);
+
+    useEffect(() => {
         void loadQueue();
         return () => {
             advanceGeneration(loadRequest);
@@ -207,149 +226,53 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
         };
     }, [loadQueue]);
 
+    const refreshSelectedTimeline = useCallback(async () => {
+        const current = selectedRef.current;
+        if (!current || !activeStatuses.includes(current.status)) return;
+        const generation = selectionGeneration.current;
+        const timeline = await request<{ messages: HumanMessage[] }>(
+            `/customer-service/agents/conversations/${encodeURIComponent(current.scope.conversationId)}/messages?afterSeq=${lastSeq.current}&limit=100`,
+        );
+        if (generation === selectionGeneration.current && selectedRef.current?.episodeId === current.episodeId)
+            receiveTimeline(timeline.messages || []);
+    }, [receiveTimeline]);
+
+    const refreshRealtimeData = useCallback(() => {
+        if (queueRefreshTimer.current) return;
+        queueRefreshTimer.current = window.setTimeout(() => {
+            queueRefreshTimer.current = 0;
+            void loadQueue(true);
+            void refreshSelectedTimeline().catch(() => undefined);
+        }, 300);
+    }, [loadQueue, refreshSelectedTimeline]);
+
     useEffect(() => {
         if (!assistantId) return;
-        let closed = false;
-        let timer = 0;
-        let socket: WebSocket | null = null;
-        let failures = 0;
-        const connect = async () => {
-            try {
-                let baseline = true;
-                const token = await getAccessToken();
-                if (closed) return;
-                socket = new WebSocket(
-                    realtimeUrl({
-                        authorization: `Bearer ${token}`,
-                        agent: true,
-                        assistantConfigId: assistantId,
-                        afterSeq: 0,
-                    }),
-                );
-                socket.onopen = () => {
-                    failures = 0;
-                    setSocketState("CONNECTED");
-                };
-                socket.onmessage = (event) => {
-                    if (closed) return;
-                    const frame = JSON.parse(String(event.data));
-                    if (frame.type === "inbox.notifications") {
-                        const summary = frame.data as InboxSummary;
-                        const changed = !baseline && summary.changeToken !== inboxToken.current;
-                        baseline = false;
-                        if (summary.changeToken) {
-                            inboxToken.current = summary.changeToken;
-                            setInboxSummary(summary);
-                            if (changed && !queueRefreshTimer.current) {
-                                queueRefreshTimer.current = window.setTimeout(() => {
-                                    queueRefreshTimer.current = 0;
-                                    void loadQueue(true);
-                                }, 300);
-                            }
-                        }
-                        return;
-                    }
-                    if (frame.type === "snapshot") {
-                        const data = frame.data as AgentSnapshot;
-                        if (data.queue) {
-                            queueRevision.current++;
-                            setEpisodes(data.queue);
-                            syncSelection(data.queue);
-                        }
-                    }
-                };
-                socket.onclose = (event) => {
-                    if (closed) return;
-                    if (event.code === 1008) {
-                        loadRequest.current++;
-                        queueRevision.current++;
-                        selectionGeneration.current++;
-                        setEpisodes([]);
-                        selectedRef.current = null;
-                        setSelected(null);
-                        setMessages([]);
-                        lastSeq.current = 0;
-                    }
-                    setSocketState("RECONNECTING");
-                    if (!closed) timer = window.setTimeout(connect, Math.min(1000 * 2 ** failures++, 15000));
-                };
-                socket.onerror = () => setSocketState("RECONNECTING");
-            } catch {
+        const unsubscribe = subscribeAgentRealtime(assistantId, {
+            onInboxChanged: refreshRealtimeData,
+            onConnected: refreshRealtimeData,
+            onStatusChange: setSocketState,
+            onAccessRevoked: () => {
+                loadRequest.current++;
+                queueRevision.current++;
+                selectionGeneration.current++;
+                setEpisodes([]);
+                selectedRef.current = null;
+                setSelected(null);
+                setMessages([]);
+                lastSeq.current = 0;
                 setSocketState("RECONNECTING");
-                if (!closed) timer = window.setTimeout(connect, Math.min(1000 * 2 ** failures++, 15000));
-            }
-        };
-        void connect();
+            },
+        });
         return () => {
-            closed = true;
-            window.clearTimeout(timer);
             window.clearTimeout(queueRefreshTimer.current);
             queueRefreshTimer.current = 0;
-            socket?.close();
+            unsubscribe();
         };
-    }, [assistantId, syncSelection, loadQueue]);
+    }, [assistantId, refreshRealtimeData]);
 
     useEffect(() => {
-        if (
-            !selectedEpisodeId ||
-            !selectedConversationId ||
-            readyEpisodeId !== selectedEpisodeId ||
-            !activeStatuses.includes(selectedStatus || "")
-        )
-            return;
-        let closed = false;
-        let timer = 0;
-        let socket: WebSocket | null = null;
-        let failures = 0;
-        const connect = async () => {
-            try {
-                const token = await getAccessToken();
-                if (closed) return;
-                socket = new WebSocket(
-                    realtimeUrl({
-                        authorization: `Bearer ${token}`,
-                        agent: true,
-                        conversationId: selectedConversationId,
-                        assistantConfigId: assistantId,
-                        afterSeq: lastSeq.current,
-                    }),
-                );
-                socket.onmessage = (event) => {
-                    if (closed || selectedRef.current?.episodeId !== selectedEpisodeId) return;
-                    const frame = JSON.parse(String(event.data));
-                    if (frame.type !== "snapshot") return;
-                    const data = frame.data as AgentSnapshot;
-                    if (data.reception) {
-                        selectedRef.current = data.reception;
-                        setSelected(data.reception);
-                    }
-                    if (data.timeline?.messages) receiveTimeline(data.timeline.messages);
-                };
-                socket.onclose = (event) => {
-                    if (closed || selectedRef.current?.episodeId !== selectedEpisodeId) return;
-                    if (event.code === 1008) {
-                        selectedRef.current = null;
-                        setSelected(null);
-                        setMessages([]);
-                        lastSeq.current = 0;
-                        return;
-                    }
-                    if (!closed) timer = window.setTimeout(connect, Math.min(1000 * 2 ** failures++, 15000));
-                };
-            } catch {
-                if (!closed) timer = window.setTimeout(connect, Math.min(1000 * 2 ** failures++, 15000));
-            }
-        };
-        void connect();
-        return () => {
-            closed = true;
-            window.clearTimeout(timer);
-            socket?.close();
-        };
-    }, [selectedConversationId, selectedStatus, selectedEpisodeId, readyEpisodeId, assistantId, receiveTimeline]);
-
-    useEffect(() => {
-        listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+        if (followLatest.current) listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "instant" });
     }, [messages]);
 
     useEffect(() => {
@@ -439,6 +362,10 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
         event.preventDefault();
         const content = input.trim();
         if (!selected || !content || busy) return;
+        const target = selected;
+        const generation = selectionGeneration.current;
+        drafts.current.delete(target.episodeId);
+        followLatest.current = true;
         setInput("");
         setBusy(true);
         setError("");
@@ -450,6 +377,7 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                 `/customer-service/agents/conversations/${encodeURIComponent(selected.scope.conversationId)}/messages`,
                 { clientMsgId: id, content },
             );
+            if (generation !== selectionGeneration.current) return;
             setMessages((current) =>
                 current.flatMap((message) => {
                     if (message.id !== optimistic) return [message];
@@ -466,11 +394,15 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
             }
             void loadQueue(true);
         } catch (reason) {
-            setMessages((current) => current.filter((message) => message.id !== optimistic));
-            setInput(content);
-            setError(reason instanceof Error ? reason.message : "消息发送失败");
+            drafts.current.set(target.episodeId, content);
+            if (generation === selectionGeneration.current) {
+                setMessages((current) => current.filter((message) => message.id !== optimistic));
+                setInput(content);
+                setError(reason instanceof Error ? reason.message : "消息发送失败");
+            }
         } finally {
             setBusy(false);
+            if (generation === selectionGeneration.current) inputRef.current?.focus();
         }
     };
 
@@ -502,26 +434,79 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
     const unreadMessages =
         inboxSummary?.unreadMessageCount ?? episodes.reduce((sum, item) => sum + (item.unreadCount || 0), 0);
 
+    const visibleEpisodes = episodes
+        .filter((item) => {
+            const matchesStatus =
+                filter === "ALL" ||
+                (filter === "REQUESTED" ? item.status === "REQUESTED" : activeStatuses.includes(item.status));
+            return (
+                matchesStatus &&
+                [item.principalId, item.contactName, item.contactEmail, item.scope.conversationId].some((value) =>
+                    value?.toLowerCase().includes(search.toLowerCase()),
+                )
+            );
+        })
+        .sort((a, b) => Number((b.unreadCount || 0) > 0) - Number((a.unreadCount || 0) > 0));
+    const backToQueue = () => {
+        setShowDetails(false);
+        selectionGeneration.current++;
+        selectedRef.current = null;
+        setSelected(null);
+        setMessages([]);
+    };
+
     return (
-        <main className="agent-page">
+        <main className={"agent-page inbox-page " + (selected ? "has-selection" : "")}>
             <div className="agent-page-header">
                 <div>
-                    <p className="eyebrow">SERVICE OPERATIONS / INBOX</p>
                     <h1>在线接待</h1>
-                    <p className="page-subtitle">新申请由有权限的客服认领；接待回复会同步回访客会话。</p>
+                    <p className="page-subtitle">集中处理访客咨询</p>
                 </div>
                 <div className="page-header-actions">
-                    <span className={`realtime-indicator ${socketState === "CONNECTED" ? "is-connected" : ""}`}>
+                    <span
+                        className={"realtime-indicator " + (socketState === "CONNECTED" ? "is-connected" : "")}
+                        role="status"
+                    >
                         <span />
                         {socketState === "CONNECTED" ? "实时已连接" : "正在连接"}
                     </span>
+                    <div className="availability-switch" role="group" aria-label="在线状态">
+                        <button
+                            type="button"
+                            className={availability?.status === "ONLINE" ? "selected" : ""}
+                            disabled={busy}
+                            onClick={() => void setStatus("ONLINE")}
+                        >
+                            <span className="availability-dot availability-dot--online" />
+                            上线
+                        </button>
+                        <button
+                            type="button"
+                            className={availability?.status === "AWAY" ? "selected" : ""}
+                            disabled={busy}
+                            onClick={() => void setStatus("AWAY")}
+                        >
+                            <span className="availability-dot availability-dot--away" />
+                            暂离
+                        </button>
+                        <button
+                            type="button"
+                            className={availability?.status === "OFFLINE" ? "selected" : ""}
+                            disabled={busy}
+                            onClick={() => void setStatus("OFFLINE")}
+                        >
+                            <Power size={13} />
+                            下线
+                        </button>
+                    </div>
                     <button
                         className="button button--quiet"
+                        aria-label="刷新接待队列"
                         type="button"
                         onClick={() => void loadQueue()}
                         disabled={refreshing}
                     >
-                        <RefreshCw size={15} className={refreshing ? "spin" : ""} />
+                        <RefreshCw size={16} className={refreshing ? "spin" : ""} />
                         刷新
                     </button>
                 </div>
@@ -543,7 +528,7 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                     <div>
                         <span>待接单</span>
                         <strong>
-                            {(inboxSummary?.pendingReceptionCount ?? requested).toString().padStart(2, "0")}
+                            {inboxSummary?.pendingReceptionCount ?? requested}
                         </strong>
                     </div>
                 </div>
@@ -553,7 +538,7 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                     </span>
                     <div>
                         <span>我的接待</span>
-                        <strong>{mine.toString().padStart(2, "0")}</strong>
+                        <strong>{mine}</strong>
                     </div>
                 </div>
                 <div className="metric-item">
@@ -562,145 +547,138 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                     </span>
                     <div>
                         <span>未读访客消息</span>
-                        <strong>{unreadMessages.toString().padStart(2, "0")}</strong>
+                        <strong>{unreadMessages}</strong>
                     </div>
                 </div>
-                <div className="metric-item">
+                <Link to="/b/followups" className="metric-item metric-item--link">
                     <span className="metric-icon metric-icon--amber">
                         <Mail size={17} />
                     </span>
                     <div>
                         <span>新留言</span>
-                        <strong>{(inboxSummary?.newFollowupCount ?? 0).toString().padStart(2, "0")}</strong>
+                        <strong>{inboxSummary?.newFollowupCount ?? 0}</strong>
                     </div>
-                </div>
-                <div className="metric-item">
-                    <span className="metric-icon metric-icon--coral">
-                        <Activity size={17} />
-                    </span>
-                    <div>
-                        <span>我的在线状态</span>
-                        <strong className="metric-status">
-                            {availability?.status === "ONLINE"
-                                ? "在线"
-                                : availability?.status === "AWAY"
-                                  ? "暂离"
-                                  : "离线"}
-                        </strong>
-                    </div>
-                </div>
-                <div className="availability-switch" role="group" aria-label="在线状态">
-                    <button
-                        type="button"
-                        className={availability?.status === "ONLINE" ? "selected" : ""}
-                        disabled={busy}
-                        onClick={() => void setStatus("ONLINE")}
-                    >
-                        <span className="availability-dot availability-dot--online" />
-                        上线
-                    </button>
-                    <button
-                        type="button"
-                        className={availability?.status === "AWAY" ? "selected" : ""}
-                        disabled={busy}
-                        onClick={() => void setStatus("AWAY")}
-                    >
-                        <span className="availability-dot availability-dot--away" />
-                        暂离
-                    </button>
-                    <button
-                        type="button"
-                        className={availability?.status === "OFFLINE" ? "selected" : ""}
-                        disabled={busy}
-                        onClick={() => void setStatus("OFFLINE")}
-                    >
-                        <Power size={13} />
-                        下线
-                    </button>
-                </div>
+                </Link>
             </div>
 
-            <div className="agent-workspace">
+            <div className={`agent-workspace ${selected ? "has-conversation" : ""}`}>
                 <section className="queue-panel">
                     <div className="queue-panel-head">
                         <div>
                             <h2>接待队列</h2>
-                            <span>只显示有权限范围内的会话</span>
+                            <span>未读会话优先</span>
                         </div>
                         <span className="queue-count">{episodes.length}</span>
                     </div>
-                    <div className="queue-filter">
-                        <span>全部状态</span>
-                        <span className="queue-live">
-                            <span />
-                            实时更新
-                        </span>
+                    <div className="queue-search">
+                        <Search size={17} />
+                        <input
+                            aria-label="搜索接待会话"
+                            placeholder="搜索访客、邮箱或会话编号"
+                            value={search}
+                            onChange={(event) => setSearch(event.target.value)}
+                        />
+                        {search && (
+                            <button
+                                className="icon-button"
+                                type="button"
+                                aria-label="清除会话搜索"
+                                onClick={() => setSearch("")}
+                            >
+                                <X size={15} />
+                            </button>
+                        )}
+                    </div>
+                    <div className="queue-filter" role="group" aria-label="筛选接待状态">
+                        {[
+                            { id: "ALL", label: "全部", count: episodes.length },
+                            { id: "REQUESTED", label: "待接单", count: requested },
+                            { id: "MINE", label: "接待中", count: mine },
+                        ].map((tab) => (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                aria-pressed={filter === tab.id}
+                                className={filter === tab.id ? "is-active" : ""}
+                                onClick={() => setFilter(tab.id)}
+                            >
+                                {tab.label}
+                                <span>{tab.count}</span>
+                            </button>
+                        ))}
                     </div>
                     <div className="queue-list">
-                        {[...episodes]
-                            .sort((a, b) => Number((b.unreadCount || 0) > 0) - Number((a.unreadCount || 0) > 0))
-                            .map((item) => {
-                                const isSelected = selected?.episodeId === item.episodeId;
-                                const isRequested = item.status === "REQUESTED";
-                                const preview =
-                                    isSelected && messages.length
-                                        ? messages.at(-1)!.content
-                                        : previews[item.episodeId] || (isRequested ? "等待接待" : "正在读取消息…");
-                                return (
-                                    <button
-                                        key={item.episodeId}
-                                        type="button"
-                                        className={`queue-item ${isSelected ? "active" : ""}`}
-                                        onClick={() => void loadConversation(item)}
-                                    >
-                                        <span className={`queue-avatar ${isRequested ? "queue-avatar--new" : ""}`}>
-                                            <UserRound size={17} />
+                        {visibleEpisodes.map((item) => {
+                            const isSelected = selected?.episodeId === item.episodeId;
+                            const isRequested = item.status === "REQUESTED";
+                            const preview =
+                                isSelected && messages.length
+                                    ? messages.at(-1)!.content
+                                    : previews[item.episodeId] || (isRequested ? "等待接待" : "正在读取消息…");
+                            return (
+                                <button
+                                    key={item.episodeId}
+                                    type="button"
+                                    className={`queue-item ${isSelected ? "active" : ""}`}
+                                    aria-pressed={isSelected}
+                                    onClick={() => void loadConversation(item)}
+                                >
+                                    <span className={`queue-avatar ${isRequested ? "queue-avatar--new" : ""}`}>
+                                        <UserRound size={17} />
+                                    </span>
+                                    <span className="queue-item-body">
+                                        <span className="queue-item-top">
+                                            <strong>{item.contactName || item.principalId || "访客"}</strong>
+                                            <time>{formatAge(item.requestedAt)}</time>
                                         </span>
-                                        <span className="queue-item-body">
-                                            <span className="queue-item-top">
-                                                <strong>{item.principalId || "访客"}</strong>
-                                                <time>{formatAge(item.requestedAt)}</time>
-                                            </span>
-                                            <span className="queue-preview" title={preview}>
-                                                {preview}
-                                            </span>
-                                            <span className="queue-item-bottom">
-                                                <span
-                                                    className={`status-label status-label--${item.status.toLowerCase()}`}
-                                                >
-                                                    {statusName(item.status)}
-                                                </span>
-                                                {item.agentDisplayName && <span>客服：{item.agentDisplayName}</span>}
-                                                <span className="queue-session">
-                                                    {item.scope.conversationId.slice(-8)}
-                                                </span>
-                                            </span>
+                                        <span className="queue-preview" title={preview}>
+                                            {preview}
                                         </span>
-                                        {isRequested && <span className="new-request-dot" />}
-                                        {typeof item.unreadCount === "number" && item.unreadCount > 0 && (
-                                            <span
-                                                className="unread-pill"
-                                                aria-label={`${item.unreadCount} 条未读访客消息`}
-                                            >
-                                                {item.unreadCount > 99 ? "99+" : item.unreadCount}
+                                        <span className="queue-item-bottom">
+                                            <span className={`status-label status-label--${item.status.toLowerCase()}`}>
+                                                {statusName(item.status)}
                                             </span>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                        {episodes.length === 0 && (
+                                            {item.agentDisplayName && <span>客服：{item.agentDisplayName}</span>}
+                                            <span className="queue-session">{item.scope.conversationId.slice(-8)}</span>
+                                        </span>
+                                    </span>
+                                    {isRequested && <span className="new-request-dot" />}
+                                    {typeof item.unreadCount === "number" && item.unreadCount > 0 && (
+                                        <span className="unread-pill" aria-label={`${item.unreadCount} 条未读访客消息`}>
+                                            {item.unreadCount > 99 ? "99+" : item.unreadCount}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                        {refreshing && episodes.length === 0 && (
+                            <div className="queue-skeleton" role="status" aria-label="正在读取接待队列">
+                                {[1, 2, 3].map((item) => (
+                                    <div key={item}>
+                                        <span />
+                                        <span />
+                                        <span />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {!refreshing && visibleEpisodes.length === 0 && (
                             <div className="queue-empty">
                                 <span className="queue-empty-icon">
                                     <CheckCheck size={21} />
                                 </span>
-                                <strong>队列已清空</strong>
-                                <span>新申请会自动显示在这里</span>
+                                <strong>{search || filter !== "ALL" ? "没有匹配的会话" : "暂时没有待处理会话"}</strong>
+                                <span>
+                                    {search || filter !== "ALL"
+                                        ? "试试其他关键词或切换接待状态"
+                                        : "新的咨询会自动出现在这里"}
+                                </span>
                             </div>
                         )}
                     </div>
                     <div className="queue-panel-foot">
                         <span>
-                            <ShieldCheck size={14} /> 成员权限由组织配置校验
+                            <CheckCheck size={14} /> 仅打开会话后标记已读
                         </span>
                     </div>
                 </section>
@@ -713,18 +691,30 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                 <span />
                             </div>
                             <h2>选择一条接待记录</h2>
-                            <p>队列中的申请不会显示访客正文。接单后即可查看完整会话并回复。</p>
+                            <p>
+                                从左侧选择会话，查看消息并开始回复。
+                                <br />
+                                新的接待申请需要先认领。
+                            </p>
                         </div>
                     ) : (
                         <>
                             <div className="conversation-header">
+                                <button
+                                    className="icon-button conversation-back"
+                                    type="button"
+                                    aria-label="返回接待队列"
+                                    onClick={backToQueue}
+                                >
+                                    <ArrowLeft size={20} />
+                                </button>
                                 <div className="visitor-identity">
                                     <span className="queue-avatar queue-avatar--large">
                                         <UserRound size={18} />
                                     </span>
                                     <div>
-                                        <strong>访客 {selected.principalId || "会话"}</strong>
-                                        <span>会话 · {selected.scope.conversationId}</span>
+                                        <strong>{selected.contactName || selected.principalId || "访客"}</strong>
+                                        <span>在线咨询 · {selected.scope.conversationId.slice(-12)}</span>
                                         {(selected.contactName || selected.contactEmail) && (
                                             <span className="contact-profile-line">
                                                 {selected.contactName && <strong>{selected.contactName}</strong>}
@@ -741,6 +731,16 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                     <span className={`status-label status-label--${selected.status.toLowerCase()}`}>
                                         {statusName(selected.status)}
                                     </span>
+                                    <button
+                                        className="icon-button details-toggle"
+                                        type="button"
+                                        aria-label="查看访客资料"
+                                        aria-expanded={showDetails}
+                                        aria-controls="customer-details"
+                                        onClick={() => setShowDetails(true)}
+                                    >
+                                        <PanelRight size={18} />
+                                    </button>
                                     {selected.status === "REQUESTED" && (
                                         <button
                                             className="button button--primary button--small"
@@ -775,8 +775,8 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                         <ShieldCheck size={19} />
                                     </span>
                                     <div>
-                                        <strong>接单前不展示访客对话</strong>
-                                        <span>认领成功后，服务端会核验当前客服组与接待容量。</span>
+                                        <strong>这位访客正在等待接待</strong>
+                                        <span>认领后即可查看对话并回复访客。</span>
                                     </div>
                                     <button
                                         className="button button--primary"
@@ -798,7 +798,7 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                             <ShieldCheck size={14} />{" "}
                                             {selected.triggerSource === "VISITOR_DIRECT_REQUEST"
                                                 ? "访客主动申请"
-                                                : "人工建议确认"}
+                                                : selected.triggerSource ? "人工建议确认" : "人工接待"}
                                         </span>
                                         {selected.autoCloseAt && selected.status === "ACTIVE" && (
                                             <span>
@@ -807,7 +807,17 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                             </span>
                                         )}
                                     </div>
-                                    <div ref={listRef} className="agent-thread" role="log" aria-live="polite">
+                                    <div
+                                        ref={listRef}
+                                        className="agent-thread"
+                                        role="log"
+                                        aria-live="polite"
+                                        onScroll={(event) => {
+                                            const el = event.currentTarget;
+                                            followLatest.current =
+                                                el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+                                        }}
+                                    >
                                         {messages.map((message) => (
                                             <div
                                                 key={message.id}
@@ -827,6 +837,11 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                                             : message.senderRole === "AGENT"
                                                               ? "我"
                                                               : "访客"}
+                                                        {message.createdAt && (
+                                                            <time dateTime={message.createdAt} title={formatDate(message.createdAt)}>
+                                                                {new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                                                            </time>
+                                                        )}
                                                     </span>
                                                     <p>{message.content}</p>
                                                 </div>
@@ -834,8 +849,14 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                         ))}
                                         {messages.length === 0 && (
                                             <div className="thread-loading">
-                                                <span className="loader" />
-                                                正在读取已授权会话
+                                                {conversationLoading ? (
+                                                    <>
+                                                        <span className="loader" />
+                                                        正在读取会话
+                                                    </>
+                                                ) : (
+                                                    "会话已就绪，发送第一条回复吧。"
+                                                )}
                                             </div>
                                         )}
                                     </div>
@@ -845,25 +866,36 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                             <div>
                                                 <textarea
                                                     id="agent-reply"
+                                                    ref={inputRef}
+                                                    disabled={conversationLoading || busy}
                                                     value={input}
                                                     maxLength={4000}
                                                     rows={2}
-                                                    onChange={(event) => setInput(event.target.value)}
+                                                    onChange={(event) => {
+                                                        setInput(event.target.value);
+                                                        drafts.current.set(selected.episodeId, event.target.value);
+                                                    }}
+                                                    onKeyDown={(event) => {
+                                                        if (
+                                                            event.key === "Enter" &&
+                                                            !event.shiftKey &&
+                                                            !event.nativeEvent.isComposing &&
+                                                            event.keyCode !== 229
+                                                        ) {
+                                                            event.preventDefault();
+                                                            event.currentTarget.form?.requestSubmit();
+                                                        }
+                                                    }}
                                                     placeholder="输入回复…"
                                                 />
-                                                <button
-                                                    className="send-button"
-                                                    type="submit"
-                                                    disabled={!input.trim() || busy}
-                                                    aria-label="发送回复"
-                                                >
-                                                    <Send size={17} />
+                                            </div>
+                                            <div className="agent-composer-actions">
+                                                <span className="composer-hint">Enter 发送 · Shift + Enter 换行</span>
+                                                <button className="button button--primary" type="submit" disabled={conversationLoading || !input.trim() || busy} aria-label="发送回复">
+                                                    {busy ? <LoaderCircle className="spin" size={15} /> : <Send size={15} />}
+                                                    发送
                                                 </button>
                                             </div>
-                                            <span className="composer-hint">
-                                                <CheckCheck size={13} />
-                                                发送后将同步至访客会话
-                                            </span>
                                         </form>
                                     ) : (
                                         <div className="resolved-banner">
@@ -877,18 +909,51 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                     <div className="conversation-footer">
                         <span>
                             <ArrowUpRight size={13} />
-                            人工消息写入共享会话序列
+                            接待记录实时同步
                         </span>
-                        <span>{selected ? `版本 ${selected.version}` : "等待选择"}</span>
+                        <span>草稿自动保留</span>
                     </div>
                 </section>
-            </div>
-            <div className="agent-page-footer">
-                <span>
-                    <span className="availability-dot availability-dot--online" />
-                    {socketState === "CONNECTED" ? "实时连接正常" : "正在恢复实时连接"}
-                </span>
-                <span>自动保存已启用</span>
+                {selected && (
+                    <>
+                        {showDetails && <button className="details-backdrop" type="button" aria-label="关闭访客资料" onClick={() => setShowDetails(false)} />}
+                        <aside ref={detailsRef} id="customer-details" className={`customer-details ${showDetails ? "is-open" : ""}`} role={showDetails ? "dialog" : undefined} aria-modal={showDetails || undefined} aria-label="访客资料">
+                            <div className="customer-details-heading">
+                                <h2>访客资料</h2>
+                                <button className="icon-button details-close" type="button" aria-label="收起访客资料" onClick={() => setShowDetails(false)}><X size={18} /></button>
+                            </div>
+                            <div className="customer-details-body">
+                                <div className="customer-profile">
+                                    <span className="customer-avatar"><UserRound size={25} strokeWidth={1.6} /></span>
+                                    <strong>{selected.contactName || selected.principalId || "访客"}</strong>
+                                    <span>在线咨询访客</span>
+                                </div>
+                                <section className="customer-detail-section">
+                                    <h3>联系信息</h3>
+                                    <dl>
+                                        <dt>称呼</dt><dd>{selected.contactName || "未提供"}</dd>
+                                        <dt>邮箱</dt><dd>{selected.contactEmail ? <a href={`mailto:${selected.contactEmail}`}>{selected.contactEmail}</a> : "未提供"}</dd>
+                                        <dt>访客标识</dt><dd>{selected.principalId || "未提供"}</dd>
+                                    </dl>
+                                </section>
+                                <section className="customer-detail-section">
+                                    <h3>本次接待</h3>
+                                    <dl>
+                                        <dt>状态</dt><dd><span className={`status-label status-label--${selected.status.toLowerCase()}`}>{statusName(selected.status)}</span></dd>
+                                        <dt>接待客服</dt><dd>{selected.agentDisplayName || selected.agentId || "未分配"}</dd>
+                                        <dt>申请时间</dt><dd>{formatDate(selected.requestedAt)}</dd>
+                                        <dt>所属助手</dt><dd>{assistant.name}</dd>
+                                        {selected.groupId && <><dt>接待组</dt><dd>{selected.groupId}</dd></>}
+                                    </dl>
+                                </section>
+                                <details className="customer-detail-section conversation-identifiers">
+                                    <summary>会话标识</summary>
+                                    <p>{selected.scope.conversationId}</p>
+                                </details>
+                            </div>
+                        </aside>
+                    </>
+                )}
             </div>
         </main>
     );
