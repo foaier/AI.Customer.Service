@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => {
             strictPort: true,
             proxy: {
                 "/api": { target: backend, changeOrigin: true, ws: true, rewriteWsOrigin: true },
+                "/hubs": { target: backend, changeOrigin: true, ws: true, rewriteWsOrigin: true },
                 "/auth": { target: backend, changeOrigin: true },
             },
         },
