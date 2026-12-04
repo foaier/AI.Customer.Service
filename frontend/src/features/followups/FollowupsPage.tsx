@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+    ArrowLeft,
     ArrowRight,
     Check,
     Clock3,
@@ -11,9 +12,10 @@ import {
     Send,
     ShieldCheck,
     UserRound,
+    X,
 } from "lucide-react";
-import { post, realtimeUrl, request } from "@/shared/api/client";
-import { getAccessToken } from "@/shared/auth/client";
+import { post, request } from "@/shared/api/client";
+import { subscribeAgentRealtime } from "@/shared/realtime/agentConnection";
 import type { Assistant, Followup } from "@/shared/types/customer-service";
 
 type FollowupFormState = {
@@ -39,11 +41,13 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
     const [subject, setSubject] = useState("");
     const [content, setContent] = useState("");
     const [loading, setLoading] = useState(true);
+    const [detailLoading, setDetailLoading] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
     const seenReceipts = useRef(new Set<string>());
     const selectionGeneration = useRef(0);
+    const drafts = useRef(new Map<string, { subject: string; content: string }>());
     const [pageVisible, setPageVisible] = useState(() => document.visibilityState === "visible");
     const replySubmitted = Boolean(reply && reply.state !== "OPEN");
 
@@ -68,53 +72,21 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
     }, [loadItems]);
 
     useEffect(() => {
-        let closed = false;
-        let reconnect = 0;
         let refresh = 0;
-        let failures = 0;
-        let socket: WebSocket | null = null;
-        const connect = async () => {
-            try {
-                const token = await getAccessToken();
-                if (closed) return;
-                let changeToken = "";
-                socket = new WebSocket(
-                    realtimeUrl({
-                        authorization: `Bearer ${token}`,
-                        agent: true,
-                        assistantConfigId: assistantId,
-                        afterSeq: 0,
-                    }),
-                );
-                socket.onopen = () => {
-                    failures = 0;
-                    void loadItems();
-                };
-                socket.onmessage = (event) => {
-                    if (closed) return;
-                    const frame = JSON.parse(String(event.data));
-                    if (frame.type !== "inbox.notifications" || !frame.data?.changeToken) return;
-                    const changed = changeToken && changeToken !== frame.data.changeToken;
-                    changeToken = frame.data.changeToken;
-                    if (changed && !refresh)
-                        refresh = window.setTimeout(() => {
-                            refresh = 0;
-                            void loadItems();
-                        }, 300);
-                };
-                socket.onclose = () => {
-                    if (!closed) reconnect = window.setTimeout(connect, Math.min(1000 * 2 ** failures++, 15000));
-                };
-            } catch {
-                if (!closed) reconnect = window.setTimeout(connect, Math.min(1000 * 2 ** failures++, 15000));
-            }
+        const refreshItems = () => {
+            if (refresh) return;
+            refresh = window.setTimeout(() => {
+                refresh = 0;
+                void loadItems();
+            }, 300);
         };
-        void connect();
+        const unsubscribe = subscribeAgentRealtime(assistantId, {
+            onInboxChanged: refreshItems,
+            onConnected: refreshItems,
+        });
         return () => {
-            closed = true;
-            window.clearTimeout(reconnect);
             window.clearTimeout(refresh);
-            socket?.close();
+            unsubscribe();
         };
     }, [assistantId, loadItems]);
 
@@ -153,8 +125,11 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
         setSelected(item);
         setForm(undefined);
         setReply(null);
-        setSubject("");
-        setContent("");
+        const draft = drafts.current.get(`${item.scope.conversationId}:${item.episodeId}`);
+        setSubject(draft?.subject || "");
+        setContent(draft?.content || "");
+        setDetailLoading(true);
+        setError("");
         setNotice("");
         try {
             const path = `/customer-service/agents/conversations/${encodeURIComponent(item.scope.conversationId)}/followups/${encodeURIComponent(item.episodeId)}`;
@@ -165,11 +140,15 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
             if (generation !== selectionGeneration.current) return;
             setForm(formResult);
             setReply(replyResult);
-            if (replyResult?.subject) setSubject(replyResult.subject);
-            if (replyResult?.content) setContent(replyResult.content);
+            if (!draft || (replyResult && replyResult.state !== "OPEN")) {
+                setSubject(replyResult?.subject || "");
+                setContent(replyResult?.content || "");
+            }
         } catch (reason) {
             if (generation !== selectionGeneration.current) return;
             setError(reason instanceof Error ? reason.message : "工单详情读取失败");
+        } finally {
+            if (generation === selectionGeneration.current) setDetailLoading(false);
         }
     };
 
@@ -214,6 +193,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                 },
             );
             setReply(result);
+            drafts.current.delete(`${selected.scope.conversationId}:${selected.episodeId}`);
             setNotice("邮件回复已登记，将通过可靠投递任务发送至访客确认的邮箱。");
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "回复提交失败");
@@ -263,8 +243,15 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
         }
     };
 
+    const updateDraft = (values: { subject?: string; content?: string }) => {
+        const next = { subject, content, ...values };
+        setSubject(next.subject);
+        setContent(next.content);
+        if (selected) drafts.current.set(`${selected.scope.conversationId}:${selected.episodeId}`, next);
+    };
+
     return (
-        <main className="agent-page followups-page">
+        <main className={`agent-page followups-page ${selected ? "has-selection" : ""}`}>
             <div className="agent-page-header">
                 <div>
                     <p className="eyebrow">SERVICE OPERATIONS / FOLLOW-UP</p>
@@ -284,13 +271,13 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
             {error && (
                 <div className="page-alert" role="alert">
                     {error}
-                    <button className="icon-button" type="button" onClick={() => setError("")}>
-                        ×
+                    <button className="icon-button" type="button" aria-label="关闭错误提示" onClick={() => setError("")}>
+                        <X size={16} />
                     </button>
                 </div>
             )}
             {notice && (
-                <div className="page-success">
+                <div className="page-success" role="status">
                     <Check size={15} />
                     {notice}
                 </div>
@@ -305,6 +292,11 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                         <span className="queue-count">{items.length}</span>
                     </div>
                     <div className="followup-list">
+                        {loading && items.length === 0 && (
+                            <div className="thread-loading" role="status">
+                                <span className="loader" /> 正在读取工单
+                            </div>
+                        )}
                         {[...items]
                             .sort((a, b) => Number(Boolean(b.hasUnseen)) - Number(Boolean(a.hasUnseen)))
                             .map((item) => (
@@ -312,6 +304,8 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                     type="button"
                                     key={`${item.scope.conversationId}-${item.episodeId}`}
                                     className={`followup-row ${selected?.episodeId === item.episodeId ? "active" : ""}`}
+                                    aria-pressed={selected?.episodeId === item.episodeId}
+                                    disabled={busy}
                                     onClick={() => void select(item)}
                                 >
                                     <span className="followup-row-icon">
@@ -360,6 +354,20 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                         <>
                             <div className="conversation-header">
                                 <div className="visitor-identity">
+                                    <button
+                                        className="icon-button conversation-back"
+                                        type="button"
+                                        aria-label="返回工单列表"
+                                        disabled={busy}
+                                        onClick={() => {
+                                            selectionGeneration.current++;
+                                            setSelected(null);
+                                            setForm(undefined);
+                                            setError("");
+                                        }}
+                                    >
+                                        <ArrowLeft size={18} />
+                                    </button>
                                     <span className="queue-avatar queue-avatar--large">
                                         <Mail size={17} />
                                     </span>
@@ -373,7 +381,11 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                 </span>
                             </div>
                             <div className="followup-detail-body">
-                                {selected.state === "OPEN" ? (
+                                {detailLoading ? (
+                                    <div className="thread-loading" role="status">
+                                        <span className="loader" /> 正在读取工单详情
+                                    </div>
+                                ) : selected.state === "OPEN" ? (
                                     <div className="claim-gate">
                                         <span className="claim-gate-icon">
                                             <ShieldCheck size={19} />
@@ -386,7 +398,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                             className="button button--primary"
                                             type="button"
                                             onClick={() => void claim()}
-                                            disabled={busy}
+                                            disabled={busy || !form}
                                         >
                                             认领留言
                                         </button>
@@ -439,8 +451,8 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                                     required
                                                     maxLength={200}
                                                     value={subject}
-                                                    onChange={(event) => setSubject(event.target.value)}
-                                                    disabled={replySubmitted}
+                                                    onChange={(event) => updateDraft({ subject: event.target.value })}
+                                                    disabled={replySubmitted || busy}
                                                     placeholder="请输入邮件主题"
                                                 />
                                                 <label htmlFor="followup-content">回复内容</label>
@@ -450,8 +462,8 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                                     rows={8}
                                                     maxLength={10000}
                                                     value={content}
-                                                    onChange={(event) => setContent(event.target.value)}
-                                                    disabled={replySubmitted}
+                                                    onChange={(event) => updateDraft({ content: event.target.value })}
+                                                    disabled={replySubmitted || busy}
                                                     placeholder="输入最终回复…"
                                                 />
                                                 <div className="reply-editor-actions">
@@ -504,7 +516,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                             <div className="conversation-footer">
                                 <span>
                                     <ArrowRight size={13} />
-                                    消息正文由原会话 owner 保存
+                                    回复会发送至访客确认的邮箱
                                 </span>
                                 <span>版本 {selected.version}</span>
                             </div>
@@ -517,7 +529,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                     <ShieldCheck size={14} />
                     工单按原客服组授权
                 </span>
-                <span>投递状态以网关受理回执为准</span>
+                <span>发送前请核对回复内容</span>
             </div>
         </main>
     );
@@ -531,7 +543,9 @@ function followupState(state: string) {
 }
 
 function formatTime(value: string) {
-    return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "时间暂不可用";
+    return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 function deliveryState(state: string) {
