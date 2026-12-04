@@ -15,11 +15,11 @@ export function AuthPanel({ kind, message, onRetry }: AuthPanelProps) {
                 <div className={needsSignIn ? "auth-icon" : "auth-icon auth-icon--amber"}>
                     {needsSignIn ? <ShieldCheck size={23} /> : <CircleHelp size={23} />}
                 </div>
-                <p className="eyebrow">{needsSignIn ? "SECURE WORKSPACE" : "ASSISTANT REGISTRY"}</p>
-                <h1>{needsSignIn ? "登录后继续" : "暂时没有可用助手"}</h1>
+                <p className="eyebrow">ServiceDesk · 客户服务中心</p>
+                <h1>{needsSignIn ? "登录客服工作台" : "暂时没有可用助手"}</h1>
                 <p>
                     {needsSignIn
-                        ? "使用组织统一账号登录。身份和组织权限由服务端校验。"
+                        ? "使用组织账号登录，集中处理客户咨询与邮件跟进。"
                         : "请先在服务端助手注册表中为当前租户配置客服助手。"}
                 </p>
                 {message && (
