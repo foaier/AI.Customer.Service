@@ -4,10 +4,14 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/app/App";
 import { request } from "@/shared/api/client";
-import { getAccessToken } from "@/shared/auth/client";
+import { beginLogin, getAccessToken, isLocalLoginAvailable } from "@/shared/auth/client";
 
 vi.mock("@/shared/api/client", () => ({ request: vi.fn() }));
-vi.mock("@/shared/auth/client", () => ({ beginLogin: vi.fn(), getAccessToken: vi.fn() }));
+vi.mock("@/shared/auth/client", () => ({
+    beginLogin: vi.fn(),
+    getAccessToken: vi.fn(),
+    isLocalLoginAvailable: vi.fn(),
+}));
 vi.mock("@/features/visitor/VisitorPage", () => ({ default: () => <main>访客咨询测试页面</main> }));
 vi.mock("@/features/agent-inbox/AgentInboxPage", () => ({ default: () => <main>在线接待测试页面</main> }));
 vi.mock("@/features/followups/FollowupsPage", () => ({ default: () => <main>邮件跟进测试页面</main> }));
@@ -38,6 +42,7 @@ describe("application routing and session setup", () => {
     beforeEach(() => {
         sessionStorage.clear();
         vi.mocked(getAccessToken).mockResolvedValue("test-token");
+        vi.mocked(isLocalLoginAvailable).mockResolvedValue(false);
         vi.mocked(request).mockResolvedValue(assistants);
     });
 
@@ -48,6 +53,21 @@ describe("application routing and session setup", () => {
         expect(screen.getByRole("link", { name: /在线接待/ })).toHaveAttribute("aria-current", "page");
         expect(screen.getByRole("combobox", { name: "切换助手" })).toHaveValue("assistant-a");
         expect(request).toHaveBeenCalledWith("/assistant/config/list");
+    });
+
+    it("uses the clearly labeled local test login when enabled by the Development server", async () => {
+        const user = userEvent.setup();
+        vi.mocked(isLocalLoginAvailable).mockResolvedValue(true);
+        vi.mocked(getAccessToken).mockRejectedValueOnce(new Error("请先登录后继续。"));
+        renderApp("/b/inbox");
+
+        await screen.findAllByRole("button", { name: "本地测试登录" });
+        const login = screen.getAllByRole("button", { name: "本地测试登录" }).at(-1)!;
+        expect(screen.getByText("此 Docker 开发环境使用固定的本地测试身份，不会连接组织登录平台。")).toBeInTheDocument();
+        await user.click(login);
+
+        expect(beginLogin).toHaveBeenCalledOnce();
+        expect(await screen.findByText("在线接待测试页面")).toBeInTheDocument();
     });
 
     it("redirects the application root to the visitor route", async () => {
