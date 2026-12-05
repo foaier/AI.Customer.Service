@@ -2,11 +2,12 @@ import { ArrowRight, Check, CircleHelp, LogIn, ShieldCheck } from "lucide-react"
 
 type AuthPanelProps = {
     kind: "sign-in" | "no-assistant";
+    localLoginAvailable?: boolean;
     message?: string;
     onRetry: () => void;
 };
 
-export function AuthPanel({ kind, message, onRetry }: AuthPanelProps) {
+export function AuthPanel({ kind, localLoginAvailable = false, message, onRetry }: AuthPanelProps) {
     const needsSignIn = kind === "sign-in";
 
     return (
@@ -19,8 +20,10 @@ export function AuthPanel({ kind, message, onRetry }: AuthPanelProps) {
                 <h1>{needsSignIn ? "登录客服工作台" : "暂时没有可用助手"}</h1>
                 <p>
                     {needsSignIn
-                        ? "使用组织账号登录，集中处理客户咨询与邮件跟进。"
-                        : "请先在服务端助手注册表中为当前租户配置客服助手。"}
+                        ? localLoginAvailable
+                            ? "此 Docker 开发环境使用固定的本地测试身份，不会连接组织登录平台。"
+                            : "使用组织账号登录，集中处理客户咨询与邮件跟进。"
+                        : "请先在服务端助手注册表中配置客服助手。"}
                 </p>
                 {message && (
                     <p className="inline-error" role="alert">
@@ -33,7 +36,7 @@ export function AuthPanel({ kind, message, onRetry }: AuthPanelProps) {
                     onClick={onRetry}
                 >
                     {needsSignIn ? <LogIn size={16} /> : <Check size={16} />}
-                    {needsSignIn ? "使用统一账号登录" : "重新检查"}
+                    {needsSignIn ? (localLoginAvailable ? "本地测试登录" : "使用统一账号登录") : "重新检查"}
                     {needsSignIn && <ArrowRight size={15} />}
                 </button>
             </div>
