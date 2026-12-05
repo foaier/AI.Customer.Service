@@ -5,7 +5,7 @@ import { AuthPanel } from "@/app/components/AuthPanel";
 import { AppLayout } from "@/app/layouts/AppLayout";
 import type { AuthState } from "@/app/types";
 import { request } from "@/shared/api/client";
-import { beginLogin, getAccessToken } from "@/shared/auth/client";
+import { beginLogin, getAccessToken, isLocalLoginAvailable } from "@/shared/auth/client";
 import { getAssistantId } from "@/shared/types/customer-service";
 import type { Assistant } from "@/shared/types/customer-service";
 
@@ -15,6 +15,7 @@ export default function App() {
     const [assistants, setAssistants] = useState<Assistant[]>([]);
     const [assistantId, setAssistantId] = useState("");
     const [loginPending, setLoginPending] = useState(false);
+    const [localLoginAvailable, setLocalLoginAvailable] = useState(false);
 
     const activeAssistant = useMemo(
         () => assistants.find((assistant) => getAssistantId(assistant) === assistantId) || assistants[0],
@@ -37,6 +38,10 @@ export default function App() {
 
     useEffect(() => {
         let mounted = true;
+
+        isLocalLoginAvailable().then((available) => {
+            if (mounted) setLocalLoginAvailable(available);
+        }).catch(() => {});
 
         loadAssistants().catch((error: unknown) => {
             if (!mounted) return;
@@ -78,7 +83,7 @@ export default function App() {
             </main>
         );
     } else if (auth !== "signed-in") {
-        page = <AuthPanel kind="sign-in" message={authError} onRetry={handleLogin} />;
+        page = <AuthPanel kind="sign-in" localLoginAvailable={localLoginAvailable} message={authError} onRetry={handleLogin} />;
     } else if (!activeAssistant) {
         page = <AuthPanel kind="no-assistant" onRetry={() => void loadAssistants()} />;
     } else {
@@ -91,6 +96,7 @@ export default function App() {
             assistants={assistants}
             assistantId={assistantId}
             loginPending={loginPending}
+            localLoginAvailable={localLoginAvailable}
             onAssistantChange={handleAssistantChange}
             onLogin={() => void handleLogin()}
         >
