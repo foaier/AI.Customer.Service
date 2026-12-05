@@ -12,6 +12,7 @@ type AppLayoutProps = {
     assistants: Assistant[];
     assistantId: string;
     loginPending: boolean;
+    localLoginAvailable: boolean;
     onAssistantChange: (assistantId: string) => void;
     onLogin: () => void;
     children: ReactNode;
@@ -28,6 +29,7 @@ export function AppLayout({
     assistants,
     assistantId,
     loginPending,
+    localLoginAvailable,
     onAssistantChange,
     onLogin,
     children,
@@ -131,7 +133,7 @@ export function AppLayout({
                                 disabled={loginPending}
                             >
                                 <LogIn size={16} />
-                                {loginPending ? "正在跳转" : "统一登录"}
+                                {loginPending ? (localLoginAvailable ? "正在登录" : "正在跳转") : localLoginAvailable ? "本地测试登录" : "统一登录"}
                             </button>
                         )}
                     </div>
