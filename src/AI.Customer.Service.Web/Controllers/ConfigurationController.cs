@@ -96,7 +96,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     {
         await RequestAccess.ManagerAsync(ct);
         var assistant = access.RequireAssistant(Actor, command.AssistantConfigId);
-        var scope = new Scope("preview", assistant.Id, assistant.BventId);
+        var scope = new Scope("preview", assistant.Id);
         var classification = await model.ClassifyAsync(scope, Guard.Text(command.Context, "上下文", 16000), ct);
         var config = await configuration.GetAsync(Actor, ct);
         var route = config.Routes.SingleOrDefault(x => x.AssistantConfigId == assistant.Id);
