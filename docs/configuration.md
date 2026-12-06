@@ -15,14 +15,17 @@
 | `Authentication:AccountClaim` | `accountId`；非空声明名            | 身份解析；缺失声明拒绝，最长 128 字符                      |
 | `Authentication:ClientId`     | 空；正式 OIDC 客户端 ID            | 浏览器登录；为空时显示未配置，不自动赋身份                 |
 | `Authentication:Scope`        | `openid profile`；平台许可的 scope | 浏览器登录；不从此字段推导客服组权限                       |
+| `LocalAuthentication:Enabled` | `false`；只允许 Development       | 显式开放固定账号的本地测试 JWT；生产环境启动时拒绝该配置   |
+| `LocalAuthentication:AccountId` | `local-test-admin`               | 本地测试登录身份；不接受客户端传入账号                     |
 | `Assistants:Items`            | 空数组                             | 全应用可信注册表；未知助手拒绝，不能由请求或模型补造       |
 | `Assistants:Items:*:Id`       | 必填，非空 ≤128 字符               | 助手引用，全应用唯一                                       |
-| `Assistants:Items:*:BventId`  | null；非空时 ≤128 字符             | 可选大会引用，空表示组织助手                               |
 | `Assistants:Items:*:Name`     | `智能客服`                         | 助手展示名，不参与权限                                     |
 | `Assistants:Items:*:Language` | `zh-CN`                            | 返回给页面的默认语言，不改变身份                           |
 | `AllowedHosts`                | `*`                                | 主机过滤；部署时可限定实际服务域名                         |
 
 API 和 WebSocket 均验证 issuer、audience、签名和 exp，时钟容差为 0。生产不提供发放客服 JWT 的接口，也不信任 `X-CS-Mock-*` 头。统一登录客户端需登记实际域名的 `/auth/callback.html` 与 `/auth/silent.html`。
+
+本地 Docker Compose 为预览工作台显式启用 Development 专用测试登录，账号固定为 `local-test-admin`，令牌有效期一小时；关闭 `LocalAuthentication:Enabled` 后端点不会映射。该测试账号不代表真实组织成员或生产身份。
 
 ## 用户中心与模型
 
@@ -50,7 +53,7 @@ API 和 WebSocket 均验证 issuer、audience、签名和 exp，时钟容差为 
 
 主题分类单次最多等待 5 秒，置信度达到 0.75 才采用分类，否则 OTHER。`TimeoutSeconds` 覆盖本次 Agent 运行的全部工具续轮，不是每次 HTTP 单独计时。框架工具循环固定最多 4 次模型响应，最多 8 个工具调用，单工具参数最多 4000 字符；不并行执行工具。SDK 自动重试关闭，业务可靠恢复沿用已有任务机制。
 
-每次模型响应都必须明确 stop 或 tool_calls，Agent 最终必须 stop；缺失结束、length、content_filter 或工具循环耗尽不能伪装成功。AI 输入/回答长度见接口 DTO 和领域校验，不接受模型携带身份或组信息。生成及所有工具续轮出站携带 session/turn/trace、助手和大会上下文；独立分类携带完整会话范围。无密钥时不发送占位 Authorization。
+每次模型响应都必须明确 stop 或 tool_calls，Agent 最终必须 stop；缺失结束、length、content_filter 或工具循环耗尽不能伪装成功。AI 输入/回答长度见接口 DTO 和领域校验，不接受模型携带身份或组信息。生成及所有工具续轮出站携带 session/turn/trace 和助手上下文；独立分类携带完整会话范围。无密钥时不发送占位 Authorization。
 
 ## 客服规则和营业日历
 
@@ -97,7 +100,7 @@ MySQL 使用官方 EF Provider，建议 UTF8MB4 和区分大小写的标识符�
 | `Notifications:EventsEnabled`  | false；布尔                   | 可选 EVENT 审计转发；不影响本地接待               |
 | `Notifications:EventsEndpoint` | 空；受控 HTTP(S) 事件网关     | 开启且有地址才领取 EVENT                          |
 
-HTTP 网关连接 2 秒、请求 5 秒。请求含 `Idempotency-Key: eventKey` 和 traceId，JSON 包含 eventKey、kind、sessionId、episodeId、bventId、traceId、payload。网关必须持久去重并返回 `{"accepted":true}`；HTTP 200 本身不算受理。
+HTTP 网关连接 2 秒、请求 5 秒。请求含 `Idempotency-Key: eventKey` 和 traceId，JSON 包含 eventKey、kind、sessionId、episodeId、traceId、payload。网关必须持久去重并返回 `{"accepted":true}`；HTTP 200 本身不算受理。
 
 EMAIL 为建工单通知，payload 含 ticketId/conversationId，由网关根据配置路由找到内部接收者；EMAIL_REPLY 的 payload 含服务端原邮箱、subject、content、ticketId，网关按原邮箱发给访客；INTERNAL 为兼容的旧等待提醒，HANDOFF_NOTIFY 为新申请即时群通知；EVENT 为可选业务审计。不得把缺失接收人规则当成成功发信。
 
@@ -107,4 +110,46 @@ EMAIL 为建工单通知，payload 含 ticketId/conversationId，由网关根据
 
 配置接口只接收 `version`、`enabled`、`publicBaseUrl` 和四类 `chatGroup`；响应额外返回只读的 `deploymentEnabled`，供设置页提示服务器是否开放推送。群通道固定使用企业微信机器人。
 
+## 实时连接
+
+人工客服队列、当前会话、跟进状态和访客人工会话使用 SignalR；AI 回复继续使用现有 SSE。客服端使用 JWT，访客先通过 `/api/customer-service/realtime/visitor-ticket` 交换仅限当前会话、有效期 30—300 秒的 Hub 票据。票据签名密钥独立于 OIDC，至少 32 字节；缺失或过短时访客票据接口失败关闭。浏览器重连时会重新申请访客票据，并以现有 `afterSeq` 消息 API 补读持久消息。
+
+| 键 | 默认值 / 范围 | 作用域和缺省行为 |
+| --- | --- | --- |
+| `Realtime:VisitorTicket:SigningKey` | 必须配置；UTF-8 至少 32 字节 | 所有 Web 实例使用同一个受保护的随机密钥签发访客 Hub 凭据；不得复用 OIDC 密钥或提交运行密钥 |
+| `Realtime:VisitorTicket:Issuer` | `AI.Customer.Service` | 访客 Hub 票据签发者，签发和验证必须一致 |
+| `Realtime:VisitorTicket:Audience` | `AI.Customer.Service.VisitorHub` | 访客 Hub 专用受众，不接受 API 或客服 Hub JWT |
+| `Realtime:VisitorTicket:LifetimeSeconds` | 120；30—300 | 访客 Hub 票据有效秒数 |
+| `Realtime:Redis:Enabled` | false | 多实例时启用 Redis Backplane 和跨实例连接授权索引；单实例可使用内存索引 |
+| `Realtime:Redis:ConnectionString` | 空；Redis 8.10 连接串 | 启用 Redis 时必填，可包含认证和 TLS 选项；Redis ACL 用户需单独允许只读 `INFO` 命令用于启动版本检查；启动时校验所有已连接节点版本，低于 8.10 时拒绝启动 |
+| `Realtime:Redis:ChannelPrefix` | `AI.Customer.Service` | SignalR Backplane 通道隔离前缀 |
+| `Realtime:RabbitMq:Enabled` | false；生产环境必须为 true | 启动实时 Outbox Relay 和常驻 RabbitMQ 消费者；关闭时 Outbox 不会转为实时通知 |
+| `Realtime:RabbitMq:HostName` | `localhost` | RabbitMQ 4.4 或更高版本主机；连接握手后校验版本，低于 4.4 时拒绝连接 |
+| `Realtime:RabbitMq:Port` | 5672 | AMQP 端口 |
+| `Realtime:RabbitMq:VirtualHost` | `/` | 独立实时事件 vhost |
+| `Realtime:RabbitMq:UserName` / `Password` | 空 | RabbitMQ 服务账号；实际密码从环境变量或密钥服务注入 |
+| `Realtime:RabbitMq:Exchange` | `ai.customer.service.realtime` | 持久事件交换机 |
+| `Realtime:RabbitMq:Queue` | `ai.customer.service.realtime.broadcast` | 集群共同竞争消费的持久 quorum 队列 |
+| `Realtime:RabbitMq:RetryQueue` / `DeadQueue` | `ai.customer.service.realtime.retry` / `.dead` | 失败事件延迟重试队列和死信队列 |
+| `Realtime:RabbitMq:PrefetchCount` | 32 | 消费者每次预取的未确认事件数 |
+
+实时事件由业务数据库事务写入 `cs_realtime_outbox`，只含变化类型及可选助手/会话范围，不包含消息正文；Relay 等待 RabbitMQ publisher confirm 后再标记完成。SQLite、MySQL 和 Kingbase 部署分别执行 `data/sql/{sqlite,mysql,kingbase}/004_realtime_outbox.sql`。生产环境必须启用 RabbitMQ，否则 Outbox 会保留待投递事件且客户端不会收到实时刷新提示。RabbitMQ 消费只发送最小刷新提示，持久消息仍由已授权 HTTP API 读取。Redis 只负责 SignalR 多实例广播和短时连接索引，不作为业务事件或聊天数据来源。
+
+客服 Hub 使用 `/hubs/agent`，访客 Hub 使用 `/hubs/visitor`。浏览器 WebSocket transport 会将 SignalR `access_token` 放入 Hub URL 查询参数；应用不记录该值，反向代理、网关和访问日志必须配置为排除或脱敏 `access_token`。不要对 Hub 请求启用记录完整查询字符串的 HTTP 日志。旧 `/api/customer-service/realtime/ws` 路由已移除。
+
 助手定义支持 `AllowAnonymous`、`ExternalIdentityRequired`，默认均为 false。前者允许匿名创建，后者在新会话创建时冻结 AI 聊天前外部身份绑定要求；已有会话保持原策略。公开助手 ID 必须唯一。
+
+## Quartz 调度与 Dashboard
+
+| 键 | 默认值 / 范围 | 作用域和缺省行为 |
+| --- | --- | --- |
+| `Quartz:Owner:Enabled` | true；布尔 | 唯一 Scheduler Owner 设为 true；其他 Web/API 实例设为 false，不会打开 JobStore |
+| `Quartz:Owner:DatabasePath` | `data/runtime/quartz-v2.db` | 本地 Quartz ADO JobStore 和执行历史共用的 SQLite 文件，必须放在持久卷 |
+| `Quartz:Owner:HistoryRetentionDays` | 90；1—3650 | 执行历史保留天数，启动时清理更早的终态记录 |
+| `Quartz:Dashboard:AllowedAccountIds` | 空数组 | 可访问管理 API 的 JWT `accountId` 白名单；空数组拒绝所有管理操作 |
+
+Quartz Dashboard 位于 Web 程序的 `/quartz`，API 位于 `/api/quartz`。页面复用现有 OIDC 登录，管理 API 仍验证 JWT，并且必须通过 `AllowedAccountIds` 白名单；未登录返回 401，已登录但非白名单返回 403。管理功能只允许使用应用注册的三种扫描 Job，不接受任意 .NET 类型或 JobDataMap。
+
+SQLite JobStore 使用 Quartz.NET 4.9.2 官方 schema 并在 Owner 启动时版本化初始化。**同一 SQLite 文件只允许一个 Owner 进程打开**，程序使用旁路锁文件拒绝并行 Owner；普通 Web/API 实例须设置 `Enabled=false`。SQLite 只适用于单 Owner 部署，禁止让多个容器共享该文件运行调度。多 Web 实例部署时，反向代理必须把 `/quartz` 与 `/api/quartz` 固定路由到 Owner；Owner 不可用时其它实例的管理 API 返回 503。
+
+容器将 `/app/data/runtime` 声明为持久卷。部署时应持久化该目录中的业务数据库和 `quartz-v2.db`，并在停止 Owner、确保没有 Quartz 进程持有锁之后备份。不要把 JobStore 放入容器临时文件系统，也不要在运行期间复制 SQLite 文件。开发阶段不迁移旧 Quartz Job 类型记录；默认文件名切换为 `quartz-v2.db`，原有 `quartz.db` 保留在磁盘上。当前三个内置 Job 由 Quartz 每 5 或 10 秒调度；任务租约、退避、幂等和业务事务仍由原有业务表及 Service 处理。
