@@ -98,7 +98,7 @@ public sealed class ProtocolTests
         }));
         var adapter = Model(http);
         var deltas = new List<ModelDelta>();
-        await foreach (var delta in adapter.StreamAsync(new(new("session-a", "assistant-a", null), "turn-a", "trace-a", [], "请问怎么入场？"), default))
+        await foreach (var delta in adapter.StreamAsync(new(new("session-a", "assistant-a"), "turn-a", "trace-a", [], "请问怎么入场？"), default))
         {
             deltas.Add(delta);
         }
@@ -118,7 +118,7 @@ public sealed class ProtocolTests
         using var truncatedHttp = new HttpClient(new ProtocolHandler(_ => Task.FromResult(AgentFrameworkTests.Stream("""{"index":0,"delta":{"role":"assistant","content":"半句"}}"""))));
         await Assert.ThrowsExactlyAsync<BusinessException>(async () =>
         {
-            await foreach (var delta in Model(truncatedHttp).StreamAsync(new(new("c", "a", null), "turn", "trace", [], "问题"), default))
+            await foreach (var delta in Model(truncatedHttp).StreamAsync(new(new("c", "a"), "turn", "trace", [], "问题"), default))
             {
                 Assert.AreEqual("半句", delta.Text);
             }
@@ -126,13 +126,13 @@ public sealed class ProtocolTests
         using var limitedHttp = new HttpClient(new ProtocolHandler(_ => Task.FromResult(AgentFrameworkTests.Stream("""{"index":0,"delta":{},"finish_reason":"length"}"""))));
         await Assert.ThrowsExactlyAsync<BusinessException>(async () =>
         {
-            await foreach (var delta in Model(limitedHttp).StreamAsync(new(new("c", "a", null), "turn", "trace", [], "问题"), default))
+            await foreach (var delta in Model(limitedHttp).StreamAsync(new(new("c", "a"), "turn", "trace", [], "问题"), default))
             {
                 Assert.Fail("被截断的回答不能产生成功增量");
             }
         });
         using var classificationHttp = new HttpClient(new ProtocolHandler(_ => Task.FromResult(AgentFrameworkTests.ClassificationResponse("""{"category":"EXHIBITOR","confidence":0.74}"""))));
-        Assert.AreEqual(Category.OTHER, (await Model(classificationHttp).ClassifyAsync(new("c", "a", null), "展位", default)).Category);
+        Assert.AreEqual(Category.OTHER, (await Model(classificationHttp).ClassifyAsync(new("c", "a"), "展位", default)).Category);
     }
 
     /// <summary>
