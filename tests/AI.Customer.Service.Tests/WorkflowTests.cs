@@ -11,6 +11,7 @@ using AI.Customer.Service.Infrastructure.Persistence;
 using AI.Customer.Service.Service;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static AI.Customer.Service.Tests.TestApplication;
 
@@ -19,11 +20,22 @@ using static AI.Customer.Service.Tests.TestApplication;
 namespace AI.Customer.Service.Tests;
 
 /// <summary>
-/// 真实 HTTP、数据库事务和 WebSocket 下的客服业务回归。
+/// 真实 HTTP、数据库事务和 SignalR 下的客服业务回归。
 /// </summary>
 [TestClass]
 public sealed partial class WorkflowTests
 {
+    /// <summary>
+    /// 缺少访客 Hub 签名密钥时必须拒绝启动，不能生成实例级临时密钥。
+    /// </summary>
+    [TestMethod]
+    public async Task MissingVisitorTicketSigningKeyFailsApplicationStartup()
+    {
+        await using var unconfigured = new TestApplication { VisitorTicketSigningKeyOverride = "" };
+        var error = Assert.ThrowsExactly<OptionsValidationException>(() => unconfigured.CreateClient());
+        StringAssert.Contains(error.Message, "Realtime:VisitorTicket:SigningKey");
+    }
+
     /// <summary>
     /// 每项测试使用独立应用和数据库。
     /// </summary>
@@ -55,6 +67,53 @@ public sealed partial class WorkflowTests
         using var visitor = application.Client();
         var id = await SessionAsync(visitor);
         await GetAsync(visitor, VisitorPath(id) + "/handoffs/latest");
+    }
+
+    /// <summary>
+    /// 访客票据仅能为授权会话签发，并拒绝过期及跨会话票据。
+    /// </summary>
+    [TestMethod]
+    public async Task RealtimeVisitorTicketIsShortLivedAndConversationBound()
+    {
+        using var anonymous = application.CreateClient();
+        using (var missing = await anonymous.PostAsJsonAsync("/api/customer-service/realtime/visitor-ticket", new { conversationId = "session_missing" }))
+            Assert.AreEqual(HttpStatusCode.Unauthorized, missing.StatusCode);
+
+        using var visitor = application.Client("visitor");
+        var id = await SessionAsync(visitor);
+        using var issued = await visitor.PostAsJsonAsync("/api/customer-service/realtime/visitor-ticket", new { conversationId = id });
+        Assert.AreEqual(HttpStatusCode.OK, issued.StatusCode);
+        using var payload = JsonDocument.Parse(await issued.Content.ReadAsStringAsync());
+        var ticket = payload.RootElement.GetProperty("token").GetString()!;
+        var expiresAt = payload.RootElement.GetProperty("expiresAt").GetDateTimeOffset();
+        Assert.IsTrue(expiresAt > DateTimeOffset.UtcNow);
+        Assert.IsTrue(expiresAt <= DateTimeOffset.UtcNow.AddMinutes(5));
+        var claims = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(ticket);
+        Assert.AreEqual("AI.Customer.Service.VisitorHub", claims.Audiences.Single());
+        Assert.AreEqual(id, claims.Claims.Single(x => x.Type == "conversation_id").Value);
+
+        using var crossConversation = await visitor.PostAsJsonAsync("/api/customer-service/realtime/visitor-ticket", new { conversationId = "session_other" });
+        Assert.AreEqual(HttpStatusCode.Forbidden, crossConversation.StatusCode);
+        using var expired = application.CreateClient();
+        var expiredTicket = VisitorTicket("visitor", id, "assistant-a", expired: true);
+        using var rejected = await expired.PostAsync("/hubs/visitor/negotiate?negotiateVersion=1&access_token=" + Uri.EscapeDataString(expiredTicket), new StringContent(""));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, rejected.StatusCode);
+    }
+
+    /// <summary>
+    /// 客服 Hub 握手要求正式 JWT，且连接范围必须属于已获授权的助手。
+    /// </summary>
+    [TestMethod]
+    public async Task AgentRealtimeHubNegotiationRequiresJwt()
+    {
+        using var anonymous = application.CreateClient();
+        using (var missing = await anonymous.PostAsync("/hubs/agent/negotiate?negotiateVersion=1&assistantConfigId=assistant-a", new StringContent("")))
+            Assert.AreEqual(HttpStatusCode.Unauthorized, missing.StatusCode);
+
+        using var member = application.Client("agent-a");
+        using var authorized = await member.PostAsync("/hubs/agent/negotiate?negotiateVersion=1&assistantConfigId=assistant-a&access_token=" + Uri.EscapeDataString(Token("agent-a")), new StringContent(""));
+        Assert.AreEqual(HttpStatusCode.OK, authorized.StatusCode);
+
     }
 
     /// <summary>
@@ -226,7 +285,7 @@ public sealed partial class WorkflowTests
     }
 
     /// <summary>
-    /// 验证已完成接待固定原周期读取及全量 XLSX 包结构。
+    /// 验证已完成接待固定原周期读取、全量 XLSX 包结构及概览列与数据的对应关系。
     /// </summary>
     [TestMethod]
     public async Task CompletedReceptionAndConversationXlsxAreAvailable()
@@ -286,7 +345,19 @@ public sealed partial class WorkflowTests
         using var workbookStream = workbookEntry.Open();
         var workbookXml = await System.Xml.Linq.XDocument.LoadAsync(workbookStream, System.Xml.Linq.LoadOptions.None, CancellationToken.None);
         Assert.AreEqual(3, workbookXml.Root!.Element(System.Xml.Linq.XName.Get("sheets", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"))!.Elements().Count());
-        Assert.IsTrue(archive.Entries.Any(entry => entry.FullName == "xl/worksheets/sheet1.xml"));
+        using var overviewStream = archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        var overviewXml = await System.Xml.Linq.XDocument.LoadAsync(overviewStream, System.Xml.Linq.LoadOptions.None, CancellationToken.None);
+        System.Xml.Linq.XNamespace spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var overviewRows = overviewXml.Descendants(spreadsheet + "row").ToArray();
+        CollectionAssert.AreEqual(
+            new[] { "会话ID", "助手ID", "首条提问", "评价状态", "人工选择", "评价提交时间(本地时间)", "AI消息数", "人工消息数", "人工消息完整" },
+            overviewRows[0].Descendants(spreadsheet + "t").Select(cell => cell.Value).ToArray());
+        var overviewCells = overviewRows[1].Elements(spreadsheet + "c").ToArray();
+        Assert.AreEqual(9, overviewCells.Length);
+        Assert.AreEqual(id, overviewCells[0].Value);
+        Assert.AreEqual("assistant-a", overviewCells[1].Value);
+        Assert.AreEqual("2", overviewCells[7].Value);
+        Assert.AreEqual("是", overviewCells[8].Value);
         using var transcriptStream = archive.GetEntry("xl/worksheets/sheet2.xml")!.Open();
         var transcriptXml = await System.Xml.Linq.XDocument.LoadAsync(transcriptStream, System.Xml.Linq.LoadOptions.None, CancellationToken.None);
         StringAssert.Contains(transcriptXml.ToString(), "历史消息正文");
@@ -654,41 +725,39 @@ public sealed partial class WorkflowTests
     }
 
     /// <summary>
-    /// 真实 WebSocket 首帧登录后收到持久快照，未知身份字段和过期 JWT 以 1008 关闭。
+    /// SignalR 只接受 Hub 路径上的有效凭据，拒绝过期或重复 access_token，并移除旧 WebSocket 路由。
     /// </summary>
     [TestMethod]
-    public async Task WebSocketUsesLoginJwtAndRejectsSpoofedFields()
+    public async Task SignalRHubNegotiationRequiresValidScopedCredentials()
     {
         await application.ConfigureAsync();
         using var visitor = application.Client();
         var id = await SessionAsync(visitor);
         await RequestAsync(visitor, id);
-        var client = application.Server.CreateWebSocketClient();
-        using var socket = await client.ConnectAsync(new Uri("ws://localhost/api/customer-service/realtime/ws"), default);
-        await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { authorization = "Bearer " + Token("visitor"), agent = false, conversationId = id, assistantConfigId = "assistant-a", afterSeq = 0 }), WebSocketMessageType.Text, true, default);
-        var buffer = new byte[16384];
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var result = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
-        using var snapshot = JsonDocument.Parse(buffer.AsMemory(0, result.Count));
-        Assert.AreEqual("snapshot", snapshot.RootElement.GetProperty("type").GetString());
-        Assert.AreEqual("REQUESTED", snapshot.RootElement.GetProperty("data").GetProperty("episode").GetProperty("status").GetString());
-        var requestedAt = snapshot.RootElement.GetProperty("data").GetProperty("episode").GetProperty("requestedAt").GetDateTimeOffset();
-        Assert.AreEqual(application.Clock.GetLocalNow().DateTime, requestedAt.DateTime);
-        Assert.AreEqual(application.Clock.GetLocalNow().Offset, requestedAt.Offset);
-        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "测试完成", timeout.Token);
-        var queryToken = Uri.EscapeDataString("Bearer " + Token("visitor"));
-        using var querySocket = await client.ConnectAsync(
-            new Uri($"ws://localhost/api/customer-service/realtime/ws?authorization={queryToken}&agent=false&conversationId={Uri.EscapeDataString(id)}&assistantConfigId=assistant-a&afterSeq=0"),
-            default);
-        var queryResult = await querySocket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
-        using var querySnapshot = JsonDocument.Parse(buffer.AsMemory(0, queryResult.Count));
-        Assert.AreEqual("snapshot", querySnapshot.RootElement.GetProperty("type").GetString());
-        await querySocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "测试完成", timeout.Token);
-        using var invalid = await client.ConnectAsync(new Uri("ws://localhost/api/customer-service/realtime/ws"), default);
-        await invalid.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { authorization = "Bearer " + Token("visitor"), agent = false, conversationId = id, afterSeq = 0, forgedField = "fake" }), WebSocketMessageType.Text, true, default);
-        var close = await invalid.ReceiveAsync(buffer.AsMemory(), timeout.Token);
-        Assert.AreEqual(WebSocketMessageType.Close, close.MessageType);
-        Assert.AreEqual(WebSocketCloseStatus.PolicyViolation, invalid.CloseStatus);
+        var ticket = await SendAsync(visitor, HttpMethod.Post, "/api/customer-service/realtime/visitor-ticket", new { conversationId = id });
+        var token = ticket.GetProperty("token").GetString()!;
+        using var anonymous = application.CreateClient();
+        using var visitorNegotiation = await anonymous.PostAsync(
+            "/hubs/visitor/negotiate?negotiateVersion=1&access_token=" + Uri.EscapeDataString(token), null);
+        Assert.AreEqual(HttpStatusCode.OK, visitorNegotiation.StatusCode);
+
+        using var expiredVisitor = await anonymous.PostAsync(
+            "/hubs/visitor/negotiate?negotiateVersion=1&access_token=" + Uri.EscapeDataString(VisitorTicket("visitor", id, "assistant-a", expired: true)), null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, expiredVisitor.StatusCode);
+        using var duplicatedVisitor = await anonymous.PostAsync(
+            "/hubs/visitor/negotiate?negotiateVersion=1&access_token=" + Uri.EscapeDataString(token) + "&access_token=" + Uri.EscapeDataString(token), null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, duplicatedVisitor.StatusCode);
+
+        using var agent = application.Client("agent-a");
+        using var agentNegotiation = await agent.PostAsync(
+            "/hubs/agent/negotiate?negotiateVersion=1&assistantConfigId=assistant-a", null);
+        Assert.AreEqual(HttpStatusCode.OK, agentNegotiation.StatusCode);
+        using var expiredAgent = await anonymous.PostAsync(
+            "/hubs/agent/negotiate?negotiateVersion=1&assistantConfigId=assistant-a&access_token=" + Uri.EscapeDataString(Token("agent-a", expired: true)), null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, expiredAgent.StatusCode);
+
+        using var removedRoute = await visitor.GetAsync("/api/customer-service/realtime/ws");
+        Assert.AreEqual(HttpStatusCode.NotFound, removedRoute.StatusCode);
     }
 
     /// <summary>
