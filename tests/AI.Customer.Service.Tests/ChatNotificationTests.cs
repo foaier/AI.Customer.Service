@@ -85,7 +85,6 @@ public sealed partial class WorkflowTests
             PrincipalId = episode.PrincipalId,
             ConversationId = id,
             AssistantConfigId = episode.AssistantConfigId,
-            BventId = episode.BventId,
             EpisodeId = episode.Id,
             Kind = "INTERNAL",
             EventKey = "remind:" + episode.Id,
