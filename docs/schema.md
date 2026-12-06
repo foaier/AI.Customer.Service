@@ -10,7 +10,6 @@ Conversation owner 的匿名访问授权；原始凭据只在创建响应中返�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | credential_hash | 是 | 256 位随机凭据的 SHA-256 摘要，不保存明文。 |
 | expires_at | 是 | 固定七天有效期，本地时间。 |
@@ -27,7 +26,6 @@ Conversation owner 的不可覆盖第三方身份绑定；它不授予会话或�
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | bound_at | 是 | 首次成功绑定的本地时间。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | external_auth_id | 是 | 不透明第三方 cookie ID，最多 512 字符，不回显或进入通知载荷。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
@@ -42,7 +40,6 @@ Conversation owner 的回复代次和当前轮次，人工与 AI 共用同一会
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 首次创建本地时间。 |
 | current_turn_id | 否 | 正在生成的 AI 轮次，拒绝并发轮次及迟到响应。 |
@@ -65,7 +62,6 @@ Conversation owner 的人工消息，所有周期共享递增序列。。Owner�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | client_msg_id | 是 | 发送主体下稳定的消息幂等键。 |
 | content | 是 | 1 至 4000 字符纯文本。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
@@ -86,7 +82,6 @@ Conversation owner 的人工消息，所有周期共享递增序列。。Owner�
 | id | 是 | owner 内唯一业务标识。 |
 | actor_id | 是 | 回执所属认证账号。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | delivered_seq | 是 | 只增不减的接收序列。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
@@ -101,7 +96,6 @@ Conversation owner 的模型结束候选或确定性用户结束信号，只保�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | confidence | 否 | 模型候选置信度，用户确定性信号为空。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 首次记录本地时间，同参数重放不改写。 |
@@ -122,7 +116,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | displayed_at | 否 | 实际展示回执时间，查询不能代填。 |
 | epoch | 是 | 创建时的 AI 回复代次，新用户轮次或人工接管后禁止首次评价和人工选择。 |
@@ -145,7 +138,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | assistant_content | 否 | 模型完整成功的展示文本 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | completed_at | 否 | 完成或失败本地时间 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 生成开始本地时间 |
@@ -189,7 +181,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | action | 是 | 明确的业务动作 |
 | actor_id | 是 | 首次命令主体 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 首次成功命令的本地审计时间，重放不更新 |
 | fingerprint | 是 | 动作和原输入 SHA256 摘要 |
@@ -208,7 +199,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | id | 是 | owner 内唯一业务标识。 |
 | assigned_to | 否 | 已认领客服，未认领为空。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | claimed_at | 否 | 首次认领本地时间。 |
 | contact_name | 否 | 可空称呼，最多 100 字符。 |
 | content | 是 | 主动留言为 1 至 4000 字符；仅邮箱跟进时为空字符串。 |
@@ -232,7 +222,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | episode_id | 是 | 固定原接待周期。 |
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
@@ -249,7 +238,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | id | 是 | owner 内唯一业务标识。 |
 | actor_id | 是 | 首次回复的认领客服。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | content | 是 | 最多 10000 字符的最终纯文本回复。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 首次回复本地时间。 |
@@ -270,7 +258,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | agent_id | 否 | 真实认领客服账号。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | auto_close_at | 否 | ACTIVE 接待中最近客服回复后五分钟的自动结单截止。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | category | 是 | 申请时冻结的咨询主题。 |
 | claimed_at | 否 | 首次认领本地时间。 |
 | classification_source | 是 | MODEL 或明确的降级原因。 |
@@ -296,7 +283,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | confidence | 是 | 模型置信度，范围 0 至 1。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 建议创建本地时间。 |
@@ -345,7 +331,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | attempts | 是 | 当前人工恢复周期领取次数，上限五次。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
 | created_at | 是 | 任务登记本地时间。 |
 | due_at | 是 | 下次可领取本地时间。 |
@@ -366,6 +351,25 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | trace_id | 是 | 原始追踪标识，跨 Worker 保持。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
+## cs_realtime_outbox
+
+与业务事务共同提交的实时变化提示；RabbitMQ 发布确认前可安全重试，不保存聊天正文。Owner：CustomerService。
+
+| 字段 | 必填 | 业务含义 |
+| --- | --- | --- |
+| id | 是 | owner 内唯一事件标识，同时作为 RabbitMQ 消息幂等引用。 |
+| event_type | 是 | 受控变化类型，例如 conversation.changed 或 inbox.changed。 |
+| conversation_id | 否 | 受影响的会话范围；全局队列变化为空。 |
+| assistant_config_id | 否 | 受影响的助手范围；全局变化为空。 |
+| created_at | 是 | 事件登记本地时间。 |
+| due_at | 是 | 下次允许 Relay 尝试发布的本地时间。 |
+| lease_id | 否 | 当前 Relay 领取标识，确认时必须匹配。 |
+| lease_until | 否 | 当前领取租约的到期时间，进程崩溃后允许重领。 |
+| attempts | 是 | 累计发布尝试次数。 |
+| published_at | 否 | RabbitMQ publisher confirm 确认时间；空值表示仍需投递。 |
+| last_failure | 否 | 最近一次失败类型，不保存异常正文或凭据。 |
+| version | 是 | 从一递增的乐观并发版本。 |
+
 ## cs_waiting_workflow
 
 独立的等待和联系方式聚合，期限在初始化时冻结且只按需推进。。Owner：CustomerService。
@@ -375,7 +379,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | id | 是 | owner 内唯一业务标识。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | busy_at | 是 | T+10 用户提示本地时间期限。 |
-| bvent_id | 否 | 来源大会引用，空表示非展会场景。 |
 | calendar_version | 是 | 期限的业务日历版本。 |
 | closes_at | 是 | 冻结的营业结束本地时间。 |
 | conversation_id | 是 | 贯穿 AI、人工、调查及异步任务的会话引用。 |
