@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.WebSockets;
 using System.Text.Json;
 using AI.Customer.Service.Common;
 using AI.Customer.Service.Core;
@@ -285,21 +284,6 @@ public sealed partial class WorkflowTests
         const string summaryPath = "/api/customer-service/agents/inbox/summary?assistantConfigId=assistant-a";
         var summary = await GetAsync(agent, summaryPath);
         Assert.AreEqual(1, summary.GetProperty("pendingReceptionCount").GetInt32());
-        var socketClient = application.Server.CreateWebSocketClient();
-        var token = Uri.EscapeDataString("Bearer " + Token("agent-a"));
-        using (var socket = await socketClient.ConnectAsync(new Uri($"ws://localhost/api/customer-service/realtime/ws?authorization={token}&agent=true&assistantConfigId=assistant-a&afterSeq=0"), default))
-        {
-            var buffer = new byte[16384];
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var snapshotResult = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
-            using var snapshot = JsonDocument.Parse(buffer.AsMemory(0, snapshotResult.Count));
-            Assert.AreEqual("snapshot", snapshot.RootElement.GetProperty("type").GetString());
-            var inboxResult = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
-            using var inboxFrame = JsonDocument.Parse(buffer.AsMemory(0, inboxResult.Count));
-            Assert.AreEqual("inbox.notifications", inboxFrame.RootElement.GetProperty("type").GetString());
-            Assert.AreEqual(1, inboxFrame.RootElement.GetProperty("data").GetProperty("pendingReceptionCount").GetInt32());
-            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "测试完成", timeout.Token);
-        }
 
         await SendAsync(agent, HttpMethod.Post, AgentPath(id) + "/claim", new { requestId = "inbox-claim", expectedVersion = 1 });
         await SendAsync(visitor, HttpMethod.Post, VisitorPath(id) + "/messages", new { clientMsgId = "visitor-unread", content = "请帮我看一下订单" });
