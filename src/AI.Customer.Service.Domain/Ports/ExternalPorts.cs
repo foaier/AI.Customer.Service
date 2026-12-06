@@ -22,7 +22,7 @@ public interface IAccountDirectory
 }
 
 /// <summary>
-/// 可信助手注册端口，组织和大会信息只能来自服务端配置。
+/// 可信助手注册端口，助手定义只能来自服务端配置。
 /// </summary>
 public interface IAssistantRegistry
 {
@@ -43,13 +43,22 @@ public interface IAssistantRegistry
 /// <summary>
 /// 部署配置或助手服务维护的运行定义，不包含模型密钥。
 /// </summary>
-/// <param name="Id"> 助手配置引用。 </param>
-/// <param name="BventId"> 大会引用。 </param>
-/// <param name="Name"> 助手展示名。 </param>
-/// <param name="Language"> 默认语言。 </param>
-/// <param name="AllowAnonymous"> 是否明确开放匿名咨询，默认 false。 </param>
-/// <param name="ExternalIdentityRequired"> 新会话是否必须先绑定第三方身份再聊天，默认 false。 </param>
-public sealed record AssistantDefinition(string Id, string? BventId = null, string Name = "智能客服", string Language = "zh-CN",
+/// <param name="Id">
+/// 助手配置引用。
+/// </param>
+/// <param name="Name">
+/// 助手展示名。
+/// </param>
+/// <param name="Language">
+/// 默认语言。
+/// </param>
+/// <param name="AllowAnonymous">
+/// 是否明确开放匿名咨询，默认 false。
+/// </param>
+/// <param name="ExternalIdentityRequired">
+/// 新会话是否必须先绑定第三方身份再聊天，默认 false。
+/// </param>
+public sealed record AssistantDefinition(string Id, string Name = "智能客服", string Language = "zh-CN",
     bool AllowAnonymous = false, bool ExternalIdentityRequired = false);
 
 /// <summary>
@@ -108,4 +117,15 @@ public interface INotificationPort
     /// 按稳定 eventKey 投递并验证网关明确受理，在业务事务外执行。
     /// </summary>
     Task SendAsync(ReliableTask task, CancellationToken ct);
+}
+
+/// <summary>
+/// 可靠发布只含路由元数据的 SignalR 刷新事件。
+/// </summary>
+public interface IRealtimeEventPublisher
+{
+    /// <summary>
+    /// 等待 RabbitMQ publisher confirm 后才确认发布完成。
+    /// </summary>
+    Task PublishAsync(RealtimeEvent value, CancellationToken ct);
 }
