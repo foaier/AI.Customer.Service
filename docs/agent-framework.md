@@ -11,14 +11,14 @@
 - `AgentFrameworkChatModel`：使用 `ChatClientAgent.RunStreamingAsync` 执行客服，使用 `RunAsync` 执行主题分类；框架返回的文本映射为原 SSE 业务增量。
 - `AgentProposalTools`：通过 `AIFunctionFactory.Create` 注册实际可执行函数；MAF 负责绑定参数、执行、生成工具结果并继续请求模型。
 - `AgentResponseGuard`：在每次模型响应进入工具执行前检查结束证据、工具名称、参数白名单、参数类型及数量。它装饰官方类型化客户端，不自行解析 HTTP/SSE。
-- `ModelContextPolicy`：官方 SDK 管线中的请求策略；每次生成和工具续轮显式传播租户、组织、助手、会话、轮次、trace 与大会。
+- `ModelContextPolicy`：官方 SDK 管线中的请求策略；每次生成和工具续轮显式传播助手、会话、轮次与 trace。
 - `Program.cs`：通过 `IHttpClientFactory` 装配真实 MAF Adapter，连接池共享，但身份头和 session 状态按运行创建。
 
 `IChatModel` 是稳定领域端口，Domain 和客服应用编排不依赖框架类型。Conversation 管理会话状态，CustomerService 管理人工接待业务，Infrastructure 提供数据库访问实现。
 
 ## Session 与业务提交
 
-每次 Agent 运行创建独立 `AgentSession`，显式传入同租户、组织、会话、助手、大会的最多 20 个成功轮次。失败历史不进入上下文，框架 session 不跨请求保存第二份会话事实；唯一持久历史仍由 Conversation owner 管理。
+每次 Agent 运行创建独立 `AgentSession`，显式传入同会话、助手的最多 20 个成功轮次。失败历史不进入上下文，框架 session 不跨请求保存第二份会话事实；唯一持久历史仍由 Conversation owner 管理。
 
 工具函数无 Repository、DbContext 或外部投递依赖，只保存当前运行的内存候选：
 
