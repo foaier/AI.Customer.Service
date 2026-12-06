@@ -28,7 +28,7 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
             if (existing is not null)
             {
                 RequireVisitor(existing, actor);
-                if (existing.AssistantConfigId != assistant.Id || existing.BventId != assistant.BventId)
+                if (existing.AssistantConfigId != assistant.Id)
                 {
                     throw BusinessException.Forbidden("会话已绑定其它助手");
                 }
@@ -40,7 +40,6 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
                 Id = Guard.Text(id, "会话标识"),
                 ConversationId = id,
                 AssistantConfigId = assistant.Id,
-                BventId = assistant.BventId,
                 PrincipalId = actor.AccountId,
                 ExternalIdentityRequired = assistant.ExternalIdentityRequired,
                 CreatedAt = now,
@@ -152,7 +151,7 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
     public async Task<Conversation> RequireAsync(Scope scope, CancellationToken ct)
     {
         var value = await conversations.FindAsync(scope.ConversationId, ct);
-        if (value is null || value.AssistantConfigId != scope.AssistantConfigId || value.BventId != scope.BventId)
+        if (value is null || value.AssistantConfigId != scope.AssistantConfigId)
         {
             throw BusinessException.Forbidden("会话范围不一致");
         }
@@ -200,7 +199,6 @@ public sealed class ConversationRuntime(IConversationRepository conversations, I
             Id = id,
             ConversationId = scope.ConversationId,
             AssistantConfigId = scope.AssistantConfigId,
-            BventId = scope.BventId,
             PrincipalId = principal
         };
 
