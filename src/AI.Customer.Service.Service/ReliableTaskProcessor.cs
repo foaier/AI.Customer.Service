@@ -54,8 +54,8 @@ public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupReposi
             {
                 error = failure is NotificationDeliveryException delivery ? delivery.Code : failure is BusinessException business ? business.Code : failure.GetType().Name;
                 retryable = failure is not NotificationDeliveryException rejected || rejected.Retryable;
-                logger.LogWarning("任务待恢复 EventKey={EventKey} SessionId={SessionId} TraceId={TraceId} BventId={BventId} Attempt={Attempt} Failure={Failure}",
-                    lease.EventKey, lease.ConversationId, lease.TraceId, lease.BventId, lease.Attempts, error);
+                logger.LogWarning("任务待恢复 EventKey={EventKey} SessionId={SessionId} TraceId={TraceId} Attempt={Attempt} Failure={Failure}",
+                    lease.EventKey, lease.ConversationId, lease.TraceId, lease.Attempts, error);
             }
             await CompleteAsync(lease, error, retryable, ct);
         }
