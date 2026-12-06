@@ -28,6 +28,7 @@
     // 业务入口复用同一状态与协议实现；角色只控制界面，所有权限仍由服务端核验。
     const pageMode = document.body?.dataset.customerServiceRole || "workbench";
     let initialized = false;
+    let sharedAgentHub = null;
     /** 只有本页明确上线后才续约；恢复页面只读，不隐式将客服设为在线。 */
     let availabilityWanted = null,
         availabilityVersion = null,
@@ -155,14 +156,11 @@
         if (!response.ok || result.isSuccess === false)
             throw new Error(result.message || result.businessMessage || "HTTP " + response.status);
         const config = result.returnObj !== undefined ? result.returnObj : result;
-        if (!config || !["EVENT", "ORGANIZATION"].includes(config.scopeType))
-            throw new Error("运行配置缺少可信服务范围");
-        if (config.scopeType === "EVENT" && !config.bventId) throw new Error("会议级运行配置缺少 bventId");
+        if (!config || config.assistantConfigId !== assistantConfigId)
+            throw new Error("运行配置缺少匹配的助手引用");
         stopRealtime("queueStream");
         state.runtime = {
             assistantConfigId,
-            scopeType: config.scopeType,
-            bventId: config.bventId || "",
             language: config.resolvedLanguage || "zh-CN",
         };
         el("runtime-state").textContent = "运行配置已锁定";
@@ -257,7 +255,6 @@
             Accept: "text/event-stream",
             "x-lang": runtime.language,
         });
-        if (runtime.scopeType === "EVENT") headers["x-bventId"] = runtime.bventId;
         const response = await fetch(apiBase + "/agent/chatStream", {
             method: "POST",
             headers,
@@ -322,7 +319,7 @@
             userInput,
             businessType: "event-assistant",
             extensions: {
-                "event-assistant": { assistantConfigId: runtime.assistantConfigId, bventId: runtime.bventId || "" },
+                "event-assistant": { assistantConfigId: runtime.assistantConfigId },
             },
             isReconnect: false,
             speechEnabled: false,
@@ -763,84 +760,184 @@
         }
     }
 
-    /** 切会话立即关闭Socket和重连定时器，旧异步认证结果不再生效。 */
+    /** 切会话时移除对应 Hub 刷新回调，旧异步认证结果不再生效。 */
     function stopRealtime(key) {
         const stream = state[key];
         if (!stream) return;
         state[key] = null;
         stream.stopped = true;
         clearTimeout(stream.retry);
-        clearInterval(stream.watchdog);
-        stream.socket?.close();
+        if (stream.agentHub) {
+            sharedAgentHub?.listeners.delete(stream);
+            if (sharedAgentHub?.listeners.size === 0) {
+                clearTimeout(sharedAgentHub.retry);
+                const connection = sharedAgentHub.connection;
+                sharedAgentHub = null;
+                void connection.stop();
+            }
+        } else {
+            stream.connection?.stop();
+        }
     }
     function stopTimeline(agentMode) {
         stopRealtime(agentMode ? "agentStream" : "visitorStream");
     }
 
-    /** 同源WS/WSS直接复用登录Bearer，首帧提交订阅选择；断线按已处理游标重连。 */
-    function openRealtime(key, body, cursor, consume) {
-        if (typeof WebSocket !== "function" || state[key]) return;
-        const stream = { stopped: false, attempts: 0, socket: null, retry: null, watchdog: null };
-        state[key] = stream;
-        const current = () => state[key] === stream && !stream.stopped;
-        async function connect() {
-            if (!current()) return;
-            try {
-                const headers = await authHeaders();
-                if (!current()) return;
-                const url = new URL(apiBase + "/customer-service/realtime/ws", window.location.href);
-                url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-                const socket = new WebSocket(url.href);
-                stream.socket = socket;
-                let lastReceived = Date.now(),
-                    chain = Promise.resolve();
-                stream.watchdog = setInterval(() => {
-                    if (Date.now() - lastReceived > 35000) socket.close();
-                }, 5000);
-                socket.onopen = () => {
-                    if (current())
-                        socket.send(
-                            JSON.stringify({ ...body, afterSeq: cursor(), authorization: headers.Authorization }),
-                        );
-                    else socket.close();
-                };
-                socket.onmessage = (event) => {
-                    if (!current()) return;
-                    lastReceived = Date.now();
-                    chain = chain
-                        .then(async () => {
-                            if (!current()) return;
-                            const frame = JSON.parse(event.data);
-                            if (frame.type === "snapshot") {
-                                await consume(frame.data);
-                                stream.attempts = 0;
-                            }
-                        })
-                        .catch(() => {
-                            socket.close();
-                        });
-                };
-                socket.onclose = (event) => {
-                    clearInterval(stream.watchdog);
-                    if (!current()) return;
-                    if (event.code === 1008 && key === "agentStream") clearAgentAccess();
-                    reconnect();
-                };
-                socket.onerror = () => socket.close();
-            } catch (error) {
-                if (current()) {
-                    showResult(
-                        key === "visitorStream" ? "handoff-result" : "agent-result",
-                        "实时连接暂不可用，将自动重连：" + error.message,
-                    );
-                    reconnect();
-                }
+    /** 读取持久状态快照；Hub 只传不含正文的变化提示，序号由授权 HTTP API 补齐。 */
+    async function readRealtimeSnapshot(stream) {
+        const { body, cursor } = stream;
+        const headers = await authHeaders();
+        if (body.agent) {
+            const assistant = encodeURIComponent(body.assistantConfigId);
+            if (!body.conversationId) {
+                const [queue, followups] = await Promise.all([
+                    request("/customer-service/agents/queue?assistantConfigId=" + assistant, { headers }),
+                    request("/customer-service/agents/followups?assistantConfigId=" + assistant, { headers }),
+                ]);
+                return { queue: queue.data.episodes, followups: followups.data };
+            }
+            const id = encodeURIComponent(body.conversationId);
+            const reception = await request("/customer-service/agents/conversations/" + id + "/reception", { headers });
+            const timeline = ["CLAIMED", "ACTIVE"].includes(reception.data.status)
+                ? await request(
+                    "/customer-service/agents/conversations/" + id + "/messages?afterSeq=" + cursor() + "&limit=100",
+                    { headers },
+                )
+                : null;
+            return { reception: reception.data, timeline: timeline?.data };
+        }
+
+        const id = encodeURIComponent(body.conversationId);
+        const [latest, waiting, proposals, survey] = await Promise.all([
+            request("/customer-service/conversations/" + id + "/handoffs/latest", { headers }),
+            request("/customer-service/conversations/" + id + "/waiting", { headers }),
+            request("/customer-service/conversations/" + id + "/handoff-proposals/pending", { headers }),
+            request("/customer-service/conversations/" + id + "/survey", { headers }),
+        ]);
+        const episode = latest.data.episode;
+        const timeline = episode && ["REQUESTED", "CLAIMED", "ACTIVE"].includes(episode.status)
+            ? await request(
+                  "/customer-service/conversations/" + id + "/messages?afterSeq=" + cursor() + "&limit=100",
+                  { headers },
+              )
+            : null;
+        return {
+            episode,
+            waiting: waiting.data,
+            proposals: proposals.data.proposals,
+            survey: survey.data.survey,
+            timeline: timeline?.data,
+        };
+    }
+
+    async function refreshRealtime(stream) {
+        if (stream.stopped || state[stream.key] !== stream) return;
+        try {
+            const snapshot = await readRealtimeSnapshot(stream);
+            if (!stream.stopped && state[stream.key] === stream) await stream.consume(snapshot);
+        } catch (error) {
+            if (error.status === 401 || error.status === 403) {
+                if (stream.body.agent) clearAgentAccess();
+                else showResult("handoff-result", "实时授权已失效，请重新读取会话。");
+            } else {
+                showResult(stream.body.agent ? "agent-result" : "handoff-result", "实时状态刷新失败：" + error.message);
             }
         }
-        function reconnect() {
-            if (!current()) return;
-            const delay = Math.min(30000, 1000 * 2 ** Math.min(stream.attempts++, 5));
-            stream.retry = setTimeout(connect, delay);
+    }
+
+    function createAgentHub() {
+        const runtime = ensureRuntime();
+        const root = apiBase.replace(/\/api\/?$/, "");
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl(root + "/hubs/agent?assistantConfigId=" + encodeURIComponent(runtime.assistantConfigId), {
+                accessTokenFactory: async () => {
+                    const headers = await authHeaders();
+                    return headers.Authorization.replace(/^Bearer\s+/i, "");
+                },
+            })
+            .withAutomaticReconnect([0, 2000, 5000, 10000, 15000])
+            .configureLogging(signalR.LogLevel.Warning)
+            .build();
+        const value = { connection, listeners: new Set(), retry: null, starting: false, attempts: 0 };
+        const refresh = () => value.listeners.forEach((stream) => void refreshRealtime(stream));
+        connection.on("InboxChanged", refresh);
+        connection.on("AccessRevoked", clearAgentAccess);
+        connection.onreconnected(refresh);
+        connection.onclose(() => {
+            if (value.listeners.size) startAgentHub(value);
+        });
+        return value;
+    }
+
+    async function startAgentHub(value) {
+        if (sharedAgentHub !== value || value.starting || value.listeners.size === 0) return;
+        value.starting = true;
+        try {
+            await value.connection.start();
+            value.attempts = 0;
+            value.listeners.forEach((stream) => void refreshRealtime(stream));
+        } catch (_) {
+            if (sharedAgentHub === value && value.listeners.size) {
+                clearTimeout(value.retry);
+                value.retry = setTimeout(() => startAgentHub(value), Math.min(30000, 1000 * 2 ** Math.min(value.attempts++, 5)));
+            }
+        } finally {
+            value.starting = false;
+        }
+    }
+
+    function subscribeAgentHub(stream) {
+        sharedAgentHub ||= createAgentHub();
+        stream.agentHub = true;
+        sharedAgentHub.listeners.add(stream);
+        if (sharedAgentHub.connection.state === signalR.HubConnectionState.Connected) void refreshRealtime(stream);
+        else void startAgentHub(sharedAgentHub);
+    }
+
+    /** 复用客服 Hub；访客每次连接或重连都换取仅限当前会话的短期票据。 */
+    function openRealtime(key, body, cursor, consume) {
+        if (!window.signalR || state[key]) return;
+        const stream = { key, body, cursor, consume, stopped: false, attempts: 0, connection: null, retry: null };
+        state[key] = stream;
+        if (body.agent) {
+            subscribeAgentHub(stream);
+            return;
+        }
+        const root = apiBase.replace(/\/api\/?$/, "");
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl(root + "/hubs/visitor", {
+                accessTokenFactory: async () => {
+                    const headers = await authHeaders();
+                    const result = await request("/customer-service/realtime/visitor-ticket", {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({ conversationId: body.conversationId }),
+                    });
+                    return result.data?.token || result.token;
+                },
+            })
+            .withAutomaticReconnect([0, 2000, 5000, 10000, 15000])
+            .configureLogging(signalR.LogLevel.Warning)
+            .build();
+        stream.connection = connection;
+        connection.on("ConversationChanged", () => void refreshRealtime(stream));
+        connection.on("AccessRevoked", () => showResult("handoff-result", "会话实时授权已失效，请重新读取会话。"));
+        connection.onreconnected(() => void refreshRealtime(stream));
+        connection.onclose(() => {
+            if (!stream.stopped && state[key] === stream) connect();
+        });
+        async function connect() {
+            if (stream.stopped || state[key] !== stream) return;
+            try {
+                await connection.start();
+                stream.attempts = 0;
+                await refreshRealtime(stream);
+            } catch (error) {
+                if (stream.stopped || state[key] !== stream) return;
+                showResult("handoff-result", "实时连接暂不可用，将自动重连：" + error.message);
+                const delay = Math.min(30000, 1000 * 2 ** Math.min(stream.attempts++, 5));
+                stream.retry = setTimeout(connect, delay);
+            }
         }
         connect();
     }
