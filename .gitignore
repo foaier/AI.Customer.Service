@@ -4,7 +4,11 @@
 .idea/
 TestResults/
 **/data/runtime/
+**/data/*.db
+**/data/*.db-shm
+**/data/*.db-wal
 artifacts/
+.env
 appsettings.Local.json
 *.user
 *.log
