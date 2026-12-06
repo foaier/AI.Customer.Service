@@ -1,8 +1,12 @@
 .git
-**/bin
-**/obj
-**/data/runtime
+**/node_modules/
+**/bin/
+**/obj/
+**/data/runtime/
+**/data/*.db
+**/data/*.db-shm
+**/data/*.db-wal
 **/appsettings.Local.json
-node_modules
+frontend/dist/
 artifacts
 .tools
