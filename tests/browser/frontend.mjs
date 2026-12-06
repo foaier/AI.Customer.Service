@@ -6,7 +6,7 @@ import { createServer } from "../../frontend/node_modules/vite/dist/node/index.j
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const { chromium, expect } = require("@playwright/test");
 
-// 运行真实 React 页面；仅替代外部登录、API 和实时传输。API 的持久化与权限另由 .NET 集成测试覆盖。
+// 运行真实 React 页面；仅替代外部登录、API 和 SignalR 传输。API 的持久化与权限另由 .NET 集成测试覆盖。
 const root = fileURLToPath(new URL("../../frontend", import.meta.url));
 const server = await createServer({
     root,
@@ -60,10 +60,13 @@ try {
     let conflict = false;
     let puts = 0;
     let queueReads = 0;
+    let freshFollowupClaimed = false;
+    let freshFollowupReplied = false;
     const receipts = [];
     const messageReads = [];
     let inboxSocket;
-    let notificationToken = "initial";
+    let negotiationNumber = 0;
+    const notificationToken = "test-snapshot";
     const summary = () => ({
         unreadMessageCount: 1,
         unreadConversationCount: 1,
@@ -71,19 +74,29 @@ try {
         pendingReceptionCount: 0,
         changeToken: notificationToken,
     });
-    await page.routeWebSocket(/\/api\/customer-service\/realtime\/ws/, (socket) => {
+    await page.route("**/hubs/agent/negotiate*", (route) => {
+        const id = `test-connection-${++negotiationNumber}`;
+        return route.fulfill({
+            json: {
+                negotiateVersion: 1,
+                connectionId: id,
+                connectionToken: id,
+                availableTransports: [{ transport: "WebSockets", transferFormats: ["Text", "Binary"] }],
+            },
+        });
+    });
+    await page.routeWebSocket(/\/hubs\/agent/, (socket) => {
         const url = new URL(socket.url());
-        assert.equal(url.pathname, "/api/customer-service/realtime/ws", "React 路由不应进入 WebSocket API 路径");
-        if (!url.searchParams.has("conversationId")) {
-            inboxSocket = socket;
-            socket.send(
-                JSON.stringify({
-                    type: "snapshot",
-                    data: { queue: url.searchParams.get("assistantConfigId") === "assistant-b" ? [] : episodes },
-                }),
-            );
-            socket.send(JSON.stringify({ type: "inbox.notifications", data: summary() }));
-        }
+        assert.equal(url.pathname, "/hubs/agent", "React 页面应使用客服 SignalR Hub");
+        assert.ok(url.searchParams.has("access_token"), "SignalR WebSocket 使用短时 HTTP JWT 查询参数");
+        if (url.searchParams.get("assistantConfigId") === "assistant-a") inboxSocket = socket;
+        let handshaken = false;
+        socket.onMessage((message) => {
+            if (handshaken) return;
+            assert.match(String(message), /"protocol":"json"/);
+            handshaken = true;
+            socket.send("{}\u001e");
+        });
     });
     let heldHistory;
     let holdHistory = false;
@@ -157,12 +170,39 @@ try {
                     overrides: {},
                 };
             else if (path.endsWith("/configuration")) data = { version: 1, groups, routes: [] };
+            else if (
+                path.includes("/agents/conversations/") &&
+                path.includes("/followups/") &&
+                path.endsWith("/form")
+            )
+                data = {
+                    version: freshFollowupClaimed ? 2 : 1,
+                    contactName: "访客甲",
+                    content: "请协助查询订单进度",
+                };
+            else if (
+                path.includes("/agents/conversations/") &&
+                path.includes("/followups/") &&
+                path.endsWith("/claim")
+            ) {
+                freshFollowupClaimed = true;
+                data = { state: "CLAIMED", version: 2, assignedTo: "浏览器客服" };
+            } else if (
+                path.includes("/agents/conversations/") &&
+                path.includes("/followups/") &&
+                path.endsWith("/reply")
+            ) {
+                freshFollowupReplied = true;
+                data = { state: "PENDING", version: 2, subject: "回复主题", content: "回复正文" };
+            } else if (path.includes("/agents/conversations/") && path.includes("/followups/"))
+                data = freshFollowupReplied ? { state: "PENDING", version: 2 } : { state: "OPEN", version: 1 };
             else if (path.endsWith("/agents/followups"))
                 data = [
                     {
                         scope: { conversationId: "seen" },
                         episodeId: "seen",
                         ticketId: "已查看工单",
+                        submittedAt: new Date().toISOString(),
                         state: "OPEN",
                         hasUnseen: false,
                     },
@@ -170,8 +210,10 @@ try {
                         scope: { conversationId: "fresh" },
                         episodeId: "fresh",
                         ticketId: "新留言工单",
-                        state: "OPEN",
-                        hasUnseen: true,
+                        submittedAt: new Date().toISOString(),
+                        state: freshFollowupReplied ? "REPLIED" : freshFollowupClaimed ? "CLAIMED" : "OPEN",
+                        assignedTo: freshFollowupClaimed ? "浏览器客服" : undefined,
+                        hasUnseen: !freshFollowupClaimed,
                     },
                 ];
             else throw new Error(`未预期接口 ${path}`);
@@ -179,18 +221,29 @@ try {
         },
     );
 
-    await page.goto(base + "/b/inbox");
+    await page.goto(base + "/b/inbox?assistantConfigId=assistant-a");
+    await expect(page.locator(".realtime-indicator")).toContainText("实时已连接");
     await expect(page.locator(".queue-item").first()).toContainText("访客-unread");
     await expect(page.locator(".queue-preview").first()).toHaveText("unread 最新留言");
     await expect(page.locator(".queue-preview").last()).toHaveText("read 最新留言");
-    await expect(page.locator(".metric-status")).toHaveText("暂离");
+    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop.png", fullPage: true });
+    await expect(page.locator(".availability-switch button.selected")).toContainText("暂离");
+    const statusFilters = page.getByRole("group", { name: "筛选接待状态" });
+    await statusFilters.getByRole("button", { name: /待接单/ }).click();
+    await expect(page.locator(".queue-item")).toHaveCount(0);
+    await expect(page.locator(".queue-empty")).toContainText("没有匹配的会话");
+    await statusFilters.getByRole("button", { name: /接待中/ }).click();
+    await expect(page.locator(".queue-item")).toHaveCount(2);
+    await page.getByLabel("搜索接待会话").fill("unread");
+    await expect(page.locator(".queue-item")).toHaveCount(1);
+    await expect(page.locator(".queue-item")).toContainText("访客-unread");
+    await page.getByLabel("清除会话搜索").click();
+    await statusFilters.getByRole("button", { name: /全部/ }).click();
     assert.equal(receipts.length, 0, "后台预览不能标记已读");
     const previewsLoaded = messageReads.length;
-    inboxSocket.send(JSON.stringify({ type: "snapshot", data: { queue: episodes } }));
-    await expect(page.locator(".queue-item")).toHaveCount(2);
     const originalReads = queueReads;
-    notificationToken = "changed";
-    for (let i = 0; i < 5; i++) inboxSocket.send(JSON.stringify({ type: "inbox.notifications", data: summary() }));
+    for (let i = 0; i < 5; i++)
+        inboxSocket.send(JSON.stringify({ type: 1, target: "InboxChanged", arguments: [] }) + "\u001e");
     await expect.poll(() => queueReads).toBe(originalReads + 1);
     assert.equal(messageReads.length, previewsLoaded, "相同水位的预览应复用");
     holdHistory = true;
@@ -230,6 +283,8 @@ try {
     await expect(form.getByRole("button", { name: "重新读取" })).toBeEnabled();
     await expect(form.getByLabel("财务客服", { exact: true })).toHaveValue("finance-hook-123");
     await expect(form.getByLabel("启用消息推送", { exact: true })).not.toBeChecked();
+    assert.ok(await page.locator(".group-route select").first().evaluate((element) => element.getBoundingClientRect().width) > 180, "接待组选择框应有充足的点击宽度");
+    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-settings.png", fullPage: true });
     await expect(form.getByRole("combobox", { name: "通知通道" })).toHaveCount(0);
     await expect(form.getByLabel(/API Token/)).toHaveCount(0);
     await form.getByLabel("启用消息推送", { exact: true }).check();
@@ -262,9 +317,84 @@ try {
     episodes[0].status = "REQUESTED";
     await page.goto(base + "/b/inbox?assistantConfigId=assistant-a&conversationId=read");
     await expect(page.locator(".conversation-panel").getByRole("button", { name: "认领并查看" })).toBeVisible();
+    episodes[0].status = "ACTIVE";
+    await page.goto(base + "/b/inbox");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const menuButton = page.getByRole("button", { name: "打开导航" });
+    await menuButton.click();
+    const navigation = page.getByRole("dialog", { name: "工作台导航" });
+    await expect(navigation).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(menuButton).toBeFocused();
+    await menuButton.click();
+    await expect(navigation.getByRole("link", { name: "邮件跟进" })).toBeVisible();
+    await navigation.getByRole("link", { name: "邮件跟进" }).click();
+    await expect(page.locator(".navigation-container")).toBeHidden();
+    await expect(page.locator(".followup-row").first()).toContainText("新留言工单");
+    const freshTicket = page.locator(".followup-row").filter({ hasText: "新留言工单" });
+    await freshTicket.click();
+    await expect(page.getByRole("button", { name: "认领留言" })).toBeEnabled();
+    await page.getByRole("button", { name: "认领留言" }).click();
+    await expect(page.getByLabel("邮件主题")).toBeVisible();
+    await page.getByLabel("邮件主题").fill("订单进度说明");
+    await page.getByLabel("回复内容").fill("已收到你的咨询，我们正在核实。");
+    await page.getByRole("button", { name: "返回工单列表" }).click();
+    await expect(page.locator(".followup-list-panel")).toBeVisible();
+    await freshTicket.click();
+    await expect(page.getByLabel("邮件主题")).toHaveValue("订单进度说明");
+    await expect(page.getByLabel("回复内容")).toHaveValue("已收到你的咨询，我们正在核实。");
+    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-mobile.png", fullPage: true });
+    await page.getByRole("button", { name: "提交最终回复" }).click();
+    await expect(page.getByRole("status")).toContainText("邮件回复已登记");
+    await expect(page.getByLabel("回复内容")).toBeDisabled();
+    await page.getByRole("button", { name: "返回工单列表" }).click();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(base + "/b/inbox?assistantConfigId=assistant-a");
+    await expect(page.locator(".queue-item")).toHaveCount(2);
+    await page.locator(".queue-item").filter({ hasText: "访客-unread" }).click();
+    const customerDetails = page.getByRole("complementary", { name: "访客资料" });
+    await expect(customerDetails).toBeVisible();
+    await expect(customerDetails).toContainText("访客-unread");
+    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-inbox.png", fullPage: true });
+    await page.goto(base + "/b/inbox?assistantConfigId=assistant-a");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".queue-item").filter({ hasText: "访客-unread" }).click();
+    await expect(page.locator(".conversation-panel")).toBeVisible();
+    await expect(page.locator(".queue-panel")).toBeHidden();
+    const detailsToggle = page.getByRole("button", { name: "查看访客资料" });
+    await detailsToggle.click();
+    await expect(page.getByRole("dialog", { name: "访客资料" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "访客资料" })).toHaveCount(0);
+    await expect(detailsToggle).toBeFocused();
+    await page.getByLabel("回复访客").fill("手机端待发送回复");
+    await page.getByRole("button", { name: "返回接待队列" }).click();
+    await page.locator(".queue-item").filter({ hasText: "访客-read" }).click();
+    await page.getByRole("button", { name: "返回接待队列" }).click();
+    await page.locator(".queue-item").filter({ hasText: "访客-unread" }).click();
+    await expect(page.getByLabel("回复访客")).toHaveValue("手机端待发送回复");
+    await page.evaluate(() => {
+        window.scrollTo(0, 0);
+        (document.activeElement instanceof HTMLElement ? document.activeElement : null)?.blur();
+    });
+    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-mobile-inbox.png", fullPage: true });
+    await page.getByRole("button", { name: "返回接待队列" }).click();
+    await expect(page.locator(".queue-panel")).toBeVisible();
+    for (const width of [320, 375, 390, 768, 1024, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.equal(
+            await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+            true,
+            `客服接待页在 ${width}px 下不应出现横向滚动`,
+        );
+    }
+    assert.deepEqual(errors, []);
+    console.log("PASS 搜索和状态筛选、移动端导航对话框键盘关闭与无横向滚动");
     console.log("PASS 企微推送开关、部署关闭提示、深链接定位且不自动认领");
     assert.deepEqual(errors, []);
     console.log("PASS 留言未查看优先；无浏览器运行错误");
+    console.log("PASS 手机工单列表/详情切换、回复草稿保留和发送状态、接待回复草稿保留");
 } finally {
     await browser?.close();
     await server.close();
