@@ -19,7 +19,7 @@ public sealed class ConversationAccessRepository(CustomerServiceDbContext db) : 
     /// </summary>
     public Task<AnonymousConversationAccess?> GuestAsync(Scope s, CancellationToken ct) =>
         db.Set<AnonymousConversationAccess>().AsNoTracking().SingleOrDefaultAsync(x =>
-            x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId && x.BventId == s.BventId, ct);
+            x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId, ct);
     /// <summary>
     /// 将新会话的匿名授权加入当前上下文，等待共享事务提交。
     /// </summary>
@@ -29,7 +29,7 @@ public sealed class ConversationAccessRepository(CustomerServiceDbContext db) : 
     /// </summary>
     public Task<ConversationExternalIdentity?> IdentityAsync(Scope s, CancellationToken ct) =>
         db.Set<ConversationExternalIdentity>().SingleOrDefaultAsync(x =>
-            x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId && x.BventId == s.BventId && x.ProviderCode == "ADSALE", ct);
+            x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId && x.ProviderCode == "ADSALE", ct);
     /// <summary>
     /// 将首次外部身份绑定加入当前上下文，由共享事务和唯一约束保证一致性。
     /// </summary>
