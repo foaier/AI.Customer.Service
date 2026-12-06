@@ -95,7 +95,6 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
             task.Kind,
             sessionId = task.ConversationId,
             task.EpisodeId,
-            task.BventId,
             task.TraceId,
             payload = JsonSerializer.Deserialize<JsonElement>(task.Payload)
         }, "GATEWAY", options.Value.Authorization, ct);
