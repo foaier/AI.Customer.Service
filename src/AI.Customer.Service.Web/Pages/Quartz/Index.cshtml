@@ -1,0 +1,116 @@
+@page "/quartz"
+@model AI.Customer.Service.Web.Pages.Quartz.IndexModel
+@{
+    Layout = null;
+    ViewData["Title"] = "Quartz Scheduler Dashboard";
+}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Quartz Scheduler · AI Customer Service</title>
+    <link rel="stylesheet" href="~/quartz/dashboard.css" asp-append-version="true" />
+</head>
+<body>
+    <main class="shell">
+        <header class="topbar">
+            <a class="brand" href="/quartz" aria-label="Quartz dashboard home">
+                <span class="brand-mark">Q</span>
+                <span><strong>Quartz Scheduler</strong><small>AI Customer Service</small></span>
+            </a>
+            <div class="top-actions">
+                <span id="account-state" class="account-state" data-i18n="signedOut">尚未登录</span>
+                <button class="button button-quiet" id="login-button" type="button" data-i18n="login">统一登录</button>
+                <label class="sr-only" for="language-select" data-i18n="language">界面语言</label>
+                <select id="language-select" class="language-select" aria-label="界面语言">
+                    <option value="zh-CN">中文</option>
+                    <option value="en">English</option>
+                </select>
+            </div>
+        </header>
+
+        <section class="hero">
+            <div>
+                <p class="eyebrow" data-i18n="management">SCHEDULER MANAGEMENT</p>
+                <h1 data-i18n="title">调度任务管理</h1>
+                <p class="hero-copy" data-i18n="subtitle">在同一个工作台查看运行状态、管理计划并追踪每次执行。</p>
+            </div>
+            <div class="scheduler-status" id="health-card" aria-live="polite">
+                <span class="status-pulse" id="health-indicator"></span>
+                <span><strong id="scheduler-status" data-i18n="loading">正在读取状态</strong><small id="scheduler-meta">—</small></span>
+                <button class="icon-button" id="refresh-button" type="button" title="刷新" data-i18n-title="refresh" aria-label="刷新">↻</button>
+            </div>
+        </section>
+
+        <section class="metrics" id="metrics" aria-label="Scheduler metrics">
+            <article class="metric-card"><span data-i18n="store">持久化存储</span><strong id="metric-store">—</strong><small data-i18n="sqliteLocal">本地 SQLite</small></article>
+            <article class="metric-card"><span data-i18n="jobs">已注册任务</span><strong id="metric-jobs">—</strong><small data-i18n="registeredJobs">当前计划中的任务</small></article>
+            <article class="metric-card"><span data-i18n="triggers">触发计划</span><strong id="metric-triggers">—</strong><small data-i18n="scheduledTriggers">Cron 与 Simple 触发器</small></article>
+            <article class="metric-card"><span data-i18n="running">执行中</span><strong id="metric-running">—</strong><small data-i18n="currentExecutions">当前运行的任务</small></article>
+        </section>
+
+        <nav class="tabs" aria-label="Quartz sections" id="tabs">
+            <button class="tab active" data-panel="overview" data-i18n="overview">总览</button>
+            <button class="tab" data-panel="jobs" data-i18n="jobs">任务</button>
+            <button class="tab" data-panel="triggers" data-i18n="triggers">触发器</button>
+            <button class="tab" data-panel="calendars" data-i18n="calendars">日历</button>
+            <button class="tab" data-panel="history" data-i18n="history">执行历史</button>
+            <span class="tab-spacer"></span>
+            <button class="button button-danger-quiet" id="pause-all-button" type="button" data-i18n="pauseAll">暂停全部</button>
+            <button class="button button-primary" id="resume-all-button" type="button" data-i18n="resumeAll">恢复调度</button>
+        </nav>
+
+        <section class="panel active" data-view="overview">
+            <div class="section-heading"><div><p class="eyebrow" data-i18n="activity">ACTIVITY</p><h2 data-i18n="runningNow">正在运行</h2></div></div>
+            <div class="table-wrap"><table><thead><tr><th data-i18n="job">任务</th><th data-i18n="trigger">触发器</th><th data-i18n="started">开始时间</th><th data-i18n="fireId">运行标识</th></tr></thead><tbody id="running-table"></tbody></table></div>
+            <p class="empty-state" id="running-empty" data-i18n="noRunning">当前没有运行中的任务。</p>
+            <div class="overview-note"><span class="note-icon">i</span><p data-i18n="scopeNote">Quartz 只负责调度扫描任务。业务任务状态、租约和重试仍由原有业务服务保存。</p></div>
+        </section>
+
+        <section class="panel" data-view="jobs">
+            <div class="section-heading"><div><p class="eyebrow" data-i18n="registry">REGISTRY</p><h2 data-i18n="allJobs">全部任务</h2></div><div class="heading-actions"><input id="job-search" type="search" data-i18n-placeholder="searchJobs" placeholder="搜索任务" /><select id="job-state-filter" data-i18n-aria-label="filterJobStatus" aria-label="按任务状态筛选"><option value="" data-i18n="allStatuses">全部状态</option><option value="ACTIVE" data-i18n="stateActive">运行中</option><option value="PAUSED" data-i18n="paused">已暂停</option><option value="COMPLETE" data-i18n="stateComplete">已完成</option><option value="ERROR" data-i18n="stateError">错误</option><option value="BLOCKED" data-i18n="stateBlocked">阻塞</option><option value="MIXED" data-i18n="stateMixed">部分暂停</option><option value="UNSCHEDULED" data-i18n="stateUnscheduled">未安排</option><option value="DISABLED" data-i18n="disabledBuiltin">已禁用</option></select><button class="button button-primary" id="create-job-button" type="button" data-i18n="newJob">新建任务</button></div></div>
+            <div class="table-wrap"><table><thead><tr><th data-i18n="jobName">任务名称</th><th data-i18n="type">类型</th><th data-i18n="jobDescription">说明</th><th data-i18n="triggers">触发器</th><th data-i18n="status">状态</th><th data-i18n="actions">操作</th></tr></thead><tbody id="jobs-table"></tbody></table></div>
+            <p class="empty-state" id="jobs-empty" data-i18n="emptyJobs">没有符合条件的任务。</p>
+        </section>
+
+        <section class="panel" data-view="triggers">
+            <div class="section-heading"><div><p class="eyebrow" data-i18n="schedules">SCHEDULES</p><h2 data-i18n="allTriggers">全部触发计划</h2></div><div class="heading-actions"><input id="trigger-search" type="search" data-i18n-placeholder="searchTriggers" placeholder="搜索触发器" /><select id="trigger-state-filter" data-i18n-aria-label="filterTriggerStatus" aria-label="按触发器状态筛选"><option value="" data-i18n="allStatuses">全部状态</option><option value="Normal" data-i18n="active">运行中</option><option value="Paused" data-i18n="paused">已暂停</option><option value="Complete" data-i18n="stateComplete">已完成</option><option value="Error" data-i18n="stateError">错误</option><option value="Blocked" data-i18n="stateBlocked">阻塞</option><option value="None" data-i18n="stateUnscheduled">未安排</option></select><button class="button button-primary" id="create-trigger-button" type="button" data-i18n="newTrigger">新建计划</button></div></div>
+            <div class="table-wrap"><table><thead><tr><th data-i18n="triggerName">触发器名称</th><th data-i18n="job">关联任务</th><th data-i18n="schedule">计划</th><th data-i18n="timezone">时区</th><th data-i18n="nextRun">下次运行</th><th data-i18n="status">状态</th><th data-i18n="actions">操作</th></tr></thead><tbody id="triggers-table"></tbody></table></div>
+            <p class="empty-state" id="triggers-empty" data-i18n="emptyTriggers">尚未配置触发计划。</p>
+        </section>
+
+        <section class="panel" data-view="calendars">
+            <div class="section-heading"><div><p class="eyebrow" data-i18n="exceptions">EXCEPTIONS</p><h2 data-i18n="holidayCalendars">节假日历</h2></div><button class="button button-primary" id="create-calendar-button" type="button" data-i18n="newCalendar">新建日历</button></div>
+            <div class="calendar-grid" id="calendar-grid"></div>
+            <p class="empty-state" id="calendars-empty" data-i18n="emptyCalendars">尚未创建排除日历。</p>
+        </section>
+
+        <section class="panel" data-view="history">
+            <div class="section-heading"><div><p class="eyebrow" data-i18n="auditTrail">AUDIT TRAIL</p><h2 data-i18n="executionHistory">执行历史</h2></div><div class="heading-actions"><input id="history-search" type="search" data-i18n-placeholder="searchHistory" placeholder="搜索历史" /><button class="button button-quiet" id="history-search-button" type="button" data-i18n="search">搜索</button></div></div>
+            <div class="table-wrap"><table><thead><tr><th data-i18n="job">任务</th><th data-i18n="trigger">触发器</th><th data-i18n="started">开始时间</th><th data-i18n="duration">耗时</th><th data-i18n="status">状态</th><th data-i18n="errorType">错误类型</th></tr></thead><tbody id="history-table"></tbody></table></div>
+            <p class="empty-state" id="history-empty" data-i18n="emptyHistory">还没有执行记录。</p>
+            <div class="pagination"><button class="button button-quiet" id="history-prev" type="button" data-i18n="previous">上一页</button><span id="history-page">—</span><button class="button button-quiet" id="history-next" type="button" data-i18n="next">下一页</button></div>
+        </section>
+
+        <footer class="footer"><span data-i18n="footer">本地 Scheduler Owner · Quartz.NET + SQLite</span><span id="last-updated">—</span></footer>
+    </main>
+
+    <dialog id="editor-dialog" class="dialog">
+        <form id="editor-form" method="dialog">
+            <div class="dialog-head"><div><p class="eyebrow" id="dialog-eyebrow"></p><h2 id="dialog-title"></h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+            <div id="dialog-fields" class="form-grid"></div>
+            <div class="dialog-actions"><button class="button button-quiet" value="cancel" data-i18n="cancel">取消</button><button class="button button-primary" id="dialog-save" value="default" data-i18n="save">保存</button></div>
+        </form>
+    </dialog>
+    <dialog id="confirm-dialog" class="dialog dialog-small">
+        <form method="dialog"><div class="dialog-head"><div><p class="eyebrow" data-i18n="confirmation">CONFIRMATION</p><h2 id="confirm-title" data-i18n="confirmAction">确认此操作</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div><p id="confirm-message"></p><div class="dialog-actions"><button class="button button-quiet" value="cancel" data-i18n="cancel">取消</button><button class="button button-danger" id="confirm-accept" value="default" data-i18n="confirm">确认操作</button></div></form>
+    </dialog>
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+    <script src="/auth/js/auth-loader.js"></script>
+    <script src="/auth/js/auth.js"></script>
+    <script src="/quartz/dashboard.js" asp-append-version="true"></script>
+</body>
+</html>
