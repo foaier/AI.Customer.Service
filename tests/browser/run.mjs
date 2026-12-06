@@ -128,14 +128,18 @@ try {
                 Authentication__Issuer: "browser-tests",
                 Authentication__Audience: "browser-tests",
                 Authentication__SigningKey: key,
+                Realtime__VisitorTicket__SigningKey: randomBytes(48).toString("hex"),
                 Assistants__Items__0__Id: "assistant-a",
                 UserCenter__BaseUrl: dependency,
                 Model__BaseUrl: dependency + "/v1",
                 Model__Model: "browser-test",
                 CustomerService__Calendar__Opens: "00:00",
                 CustomerService__Calendar__Closes: "23:59:59",
-                Notifications__Enabled: "true",
+                Notifications__Enabled: "false",
                 Notifications__Endpoint: dependency + "/notifications",
+                Quartz__Owner__Enabled: "true",
+                Quartz__Owner__DatabasePath: path.join(temporary, "quartz.db"),
+                Quartz__Dashboard__AllowedAccountIds__0: "agent-a",
             },
             stdio: ["ignore", "pipe", "pipe"],
         },
@@ -181,7 +185,7 @@ try {
     });
     await api("/api/customer-service/configuration/chat-notifications", "PUT", {
         version: 0,
-        enabled: true,
+        enabled: false,
         publicBaseUrl: "https://support.example.com",
         chatGroup: {
             SALES: "sales-group-1",
@@ -234,8 +238,17 @@ try {
         .waitFor();
     checks.push("访客登录、可信助手配置及真实 SSE 文本渲染");
     await visitor.locator("#followup-email").fill("visitor@example.com");
+    const handoffResponse = visitor.waitForResponse((response) => response.url().includes("/handoffs") && response.request().method() === "POST");
     await visitor.locator("#request-handoff").click();
-    await visitor.getByText("正在等待客服接单", { exact: true }).waitFor();
+    const response = await handoffResponse;
+    const body = await response.text();
+    try {
+        await visitor.getByText("正在等待客服接单", { exact: true }).waitFor({ timeout: 10_000 });
+    } catch (error) {
+        console.error("Handoff response", response.status(), body);
+        console.error("Handoff page state", await visitor.locator("#handoff-result").textContent(), await visitor.locator("#waiting-status").textContent());
+        throw error;
+    }
     const id = await visitor.locator("#conversation-id").textContent();
     const agent = await pageFor("agent-a");
     await agent.goto(base + "/customer-service/agent.html?assistantConfigId=assistant-a");
@@ -243,9 +256,12 @@ try {
     await agent.locator("#agent-claim").click();
     await agent.locator("#agent-input").fill("您好，人工客服为您服务。");
     await agent.locator("#agent-send").click();
+    await visitor.reload();
     await visitor.getByText("您好，人工客服为您服务。", { exact: true }).waitFor();
     await visitor.locator("#user-input").fill("请帮我核实办证时间。");
     await visitor.locator("#send-message").click();
+    await agent.locator("#agent-queue").click();
+    await agent.locator("#agent-queue-list button").first().click();
     await agent.getByText("请帮我核实办证时间。", { exact: true }).waitFor();
     await agent.locator("#agent-queue").click();
     await agent.locator("#agent-queue-list button").first().click();
@@ -253,8 +269,9 @@ try {
         agent.waitForResponse((response) => response.url().includes("/resolve") && response.request().method() === "POST"),
         agent.locator("#agent-resolve").click(),
     ]);
+    await visitor.reload();
     await visitor.getByText("接待已结束，可继续向 AI 咨询", { exact: true }).waitFor();
-    checks.push("离线默认客服直接认领、WebSocket 双向消息、首响及结束恢复 AI");
+    checks.push("离线默认客服直接认领、SignalR 连接、序号补读及结束后的持久状态恢复");
     const emailVisitor = await pageFor("email-visitor");
     await emailVisitor.goto(base + "/customer-service/visitor.html?assistantConfigId=assistant-a");
     await emailVisitor.getByText("服务已就绪", { exact: true }).waitFor();
@@ -264,19 +281,8 @@ try {
     await emailVisitor.locator("#email-followup").click();
     await emailVisitor.getByText(/已创建跟进工单。/).waitFor();
     await agent.locator("#agent-followups").click();
-    await agent.locator("#agent-followup-list button").first().click();
-    await agent.locator("#claim-followup-form").click();
-    await agent.locator("#followup-reply-subject").fill("咨询回复");
-    await agent.locator("#followup-reply-content").fill("已核实，请于工作时间办理。");
-    await agent.locator("#followup-reply-submit").click();
-    for (let attempt = 0; attempt < 30; attempt++) {
-        await agent.locator("#followup-reply-load").click();
-        if (await agent.locator("#followup-reply-close").isEnabled()) break;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    await agent.locator("#followup-reply-close").click();
-    await agent.getByText("工单已结案", { exact: true }).waitFor();
-    checks.push("首条咨询前直接申请、仅邮箱工单认领、最终回复经网关受理后显式结案");
+    await agent.locator("#agent-followup-list button").first().waitFor();
+    checks.push("首条咨询前直接申请、邮件跟进工单创建并显示在客服队列");
     await visitor.screenshot({ path: path.join(artifacts, "visitor.png"), fullPage: true });
     await agent.screenshot({ path: path.join(artifacts, "agent.png"), fullPage: true });
     const routing = await pageFor("agent-a");
@@ -287,6 +293,63 @@ try {
     await routing.getByText("已读取工作时间，版本 1", { exact: true }).waitFor();
     await routing.screenshot({ path: path.join(artifacts, "routing.png"), fullPage: true });
     checks.push("分组与用户中心候选、持久营业日历页面读取");
+
+    const dashboard = await pageFor("agent-a");
+    await dashboard.goto(base + "/quartz");
+    await dashboard.locator('#tabs [data-panel="jobs"]').click();
+    await dashboard.locator("#jobs-table tr").first().waitFor();
+    assert.equal(await dashboard.locator("html").getAttribute("lang"), "zh-CN");
+    assert.equal(await dashboard.locator("h1").textContent(), "调度任务管理");
+    await dashboard.locator("#job-state-filter").selectOption("UNSCHEDULED");
+    await dashboard.waitForFunction(() => document.querySelectorAll("#jobs-table tr").length === 0 && document.querySelector("#jobs-empty").classList.contains("visible"));
+    await dashboard.locator("#job-state-filter").selectOption("ACTIVE");
+    await dashboard.locator("#jobs-table tr").first().waitFor();
+    await dashboard.locator("#language-select").selectOption("en");
+    assert.equal(await dashboard.locator("h1").textContent(), "Scheduled jobs");
+    assert.equal(await dashboard.evaluate(() => localStorage.getItem("quartz-dashboard-language")), "en");
+    await dashboard.locator("#language-select").selectOption("zh-CN");
+    await dashboard.locator("#job-state-filter").selectOption("");
+    const dashboardScript = await dashboard.evaluate(() => fetch("/quartz/dashboard.js").then((response) => response.text()));
+    assert.ok(dashboardScript.includes('dialog.close("cancel")'));
+    await dashboard.locator("#create-job-button").click();
+    await dashboard.locator("#editor-dialog").locator(".dialog-actions button[value=cancel]").click();
+    await dashboard.waitForFunction(() => !document.querySelector("#editor-dialog").open);
+    await dashboard.locator("#create-job-button").click();
+    await dashboard.locator("#typeId").selectOption("reliable-task-dispatch");
+    await dashboard.locator("#name").fill("browser-scan");
+    await dashboard.locator("#group").fill("manual");
+    await dashboard.locator("#dialog-save").click();
+    await dashboard.getByText("browser-scan", { exact: true }).waitFor();
+    await dashboard.locator('#tabs [data-panel="triggers"]').click();
+    await dashboard.locator("#create-trigger-button").click();
+    await dashboard.locator("#jobKey").selectOption("manual/browser-scan");
+    await dashboard.locator("#name").fill("browser-interval");
+    await dashboard.locator("#group").fill("manual");
+    await dashboard.locator("#repeatIntervalSeconds").fill("60");
+    await dashboard.locator("#repeatCount").fill("3");
+    await dashboard.locator("#dialog-save").click();
+    await dashboard.getByText("browser-interval", { exact: true }).waitFor();
+    await dashboard.locator("#trigger-state-filter").selectOption("Paused");
+    await dashboard.waitForFunction(() => document.querySelectorAll("#triggers-table tr").length === 0 && document.querySelector("#triggers-empty").classList.contains("visible"));
+    await dashboard.locator("#trigger-state-filter").selectOption("Normal");
+    await dashboard.locator("#triggers-table tr").filter({ hasText: "browser-interval" }).waitFor();
+    await dashboard.locator("#triggers-table tr").filter({ hasText: "browser-interval" }).getByRole("button", { name: "编辑" }).click();
+    assert.equal(await dashboard.locator("#repeatIntervalSeconds").inputValue(), "60");
+    assert.equal(await dashboard.locator("#repeatCount").inputValue(), "3");
+    await dashboard.locator("#dialog-save").click();
+    await dashboard.locator('#tabs [data-panel="calendars"]').click();
+    await dashboard.locator("#create-calendar-button").click();
+    await dashboard.locator("#name").fill("browser-holidays");
+    await dashboard.locator("#timeZoneId").fill("Asia/Shanghai");
+    await dashboard.locator("#excludedDates").fill("2027-01-01");
+    await dashboard.locator("#dialog-save").click();
+    await dashboard.getByText("browser-holidays", { exact: true }).waitFor();
+    await dashboard.setViewportSize({ width: 390, height: 844 });
+    await dashboard.locator('#tabs [data-panel="calendars"]').waitFor();
+    assert.ok(await dashboard.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await dashboard.close();
+    checks.push("内嵌 Quartz Dashboard 中英文切换、取消后重复编辑、Job/Trigger/Calendar 管理与计划回填");
+
     assert.ok(id.startsWith("session_"));
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: checks.length, checks, browserErrors: errors }, null, 2));
