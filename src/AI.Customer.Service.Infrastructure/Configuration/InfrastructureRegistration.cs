@@ -37,6 +37,7 @@ public static class InfrastructureRegistration
             }
         });
         services.AddScoped<IUnitOfWork, OrmUnitOfWork>();
+        services.AddScoped<IRealtimeOutboxRepository, RealtimeOutboxRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<IConversationAccessRepository, ConversationAccessRepository>();
         services.AddScoped<IReceptionRepository, ReceptionRepository>();
@@ -49,12 +50,15 @@ public static class InfrastructureRegistration
         services.Configure<UserCenterOptions>(configuration.GetSection("UserCenter"));
         services.Configure<AssistantOptions>(configuration.GetSection("Assistants"));
         services.Configure<NotificationOptions>(configuration.GetSection("Notifications"));
+        services.Configure<RealtimeBrokerOptions>(configuration.GetSection("Realtime:RabbitMq"));
         services.AddSingleton<IAssistantRegistry, ConfiguredAssistantRegistry>();
         services.AddHttpClient<IAccountDirectory, UserCenterAdapter>(client => client.Timeout = TimeSpan.FromSeconds(5))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(2) });
         services.AddHttpClient<INotificationPort, NotificationHttpAdapter>(client => client.Timeout = TimeSpan.FromSeconds(5))
             .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(2) });
+        services.AddSingleton<RabbitMqRealtimeClient>();
+        services.AddSingleton<IRealtimeEventPublisher>(provider => provider.GetRequiredService<RabbitMqRealtimeClient>());
         return services;
     }
 }
