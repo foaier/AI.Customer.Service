@@ -121,7 +121,7 @@ public sealed class ConversationXlsxWriter
         WriteWorksheet(archive, "xl/worksheets/sheet1.xml", writer =>
         {
             var row = 1;
-            WriteRow(writer, row++, ["会话ID", "助手ID", "大会ID", "首条提问", "评价状态", "人工选择", "评价提交时间(本地时间)", "AI消息数", "人工消息数", "人工消息完整"]);
+            WriteRow(writer, row++, ["会话ID", "助手ID", "首条提问", "评价状态", "人工选择", "评价提交时间(本地时间)", "AI消息数", "人工消息数", "人工消息完整"]);
             foreach (var conversation in export.Conversations)
             {
                 var firstQuestion = conversation.AiMessages.FirstOrDefault(message => message.Role == "user")?.Content ?? "";
@@ -129,7 +129,6 @@ public sealed class ConversationXlsxWriter
                 [
                     conversation.ConversationId,
                     export.AssistantConfigId,
-                    conversation.BventId ?? "",
                     SplitText(firstQuestion).FirstOrDefault() ?? "",
                     conversation.SurveyStatus ?? "未评价",
                     conversation.HandoffChoice ?? "",
