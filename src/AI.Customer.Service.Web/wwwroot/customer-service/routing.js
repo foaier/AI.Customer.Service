@@ -410,7 +410,7 @@
             for (const item of list) {
                 const option = document.createElement("option");
                 option.value = item.assistantConfigId;
-                option.textContent = item.buttonName || item.bventName || item.assistantConfigId;
+                option.textContent = item.buttonName || item.assistantConfigId;
                 el("assistant-list").append(option);
             }
             if (!list.length) throw new Error("当前账号暂无助手");
