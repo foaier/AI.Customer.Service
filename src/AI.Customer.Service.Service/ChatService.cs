@@ -95,8 +95,8 @@ public sealed class ChatService(ConversationRuntime runtime, IConversationReposi
                 {
                     await RegisterFailureAsync(actor, scope, turn, cleanup.Token);
                 }
-                logger.LogWarning("AI轮次失败 SessionId={SessionId} TurnId={TurnId} TraceId={TraceId} BventId={BventId} Failure={Failure}",
-                    scope.ConversationId, turn.Id, actor.TraceId, scope.BventId, failure?.GetType().Name ?? "EMPTY");
+                logger.LogWarning("AI轮次失败 SessionId={SessionId} TurnId={TurnId} TraceId={TraceId} Failure={Failure}",
+                    scope.ConversationId, turn.Id, actor.TraceId, failure?.GetType().Name ?? "EMPTY");
                 yield return new("error", new { code = "DEPENDENCY_UNAVAILABLE", message = "AI 暂不可用，人工恢复任务已登记", turnId = turn.Id });
                 yield break;
             }
@@ -178,8 +178,8 @@ public sealed class ChatService(ConversationRuntime runtime, IConversationReposi
         }
         catch (Exception error)
         {
-            logger.LogWarning("取消轮次待租约恢复 SessionId={SessionId} TurnId={TurnId} TraceId={TraceId} BventId={BventId} Failure={Failure}",
-                scope.ConversationId, turn.Id, actor.TraceId, scope.BventId, error.GetType().Name);
+            logger.LogWarning("取消轮次待租约恢复 SessionId={SessionId} TurnId={TurnId} TraceId={TraceId} Failure={Failure}",
+                scope.ConversationId, turn.Id, actor.TraceId, error.GetType().Name);
         }
     }
 
