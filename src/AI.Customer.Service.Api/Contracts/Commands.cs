@@ -227,12 +227,13 @@ public sealed record ChatCommand(string SessionId, string UserInput, string? Bus
 public sealed record AnonymousHistoryCommand(string SessionId, string? TempUserId, string? BusinessType, string? AssistantConfigId);
 
 /// <summary>
-/// 页面可选助手引用，来源组织和大会不能覆盖服务端事实。
+/// 页面可选助手引用，会话归属由服务端校验。
 /// </summary>
-/// <param name="AssistantConfigId"> 配置引用。 </param>
-/// <param name="BventId"> 仅用于一致性核验。 </param>
+/// <param name="AssistantConfigId">
+/// 请求使用的助手配置引用，必须与持久会话绑定一致。
+/// </param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ChatExtension(string AssistantConfigId, string? BventId);
+public sealed record ChatExtension(string AssistantConfigId);
 
 /// <summary>
 /// 仅接收助手引用；会话和主体由服务器创建。
