@@ -1,0 +1,84 @@
+# 仅用于本机测试；内置账号和签名密钥为占位值，不得用于生产环境。
+name: ai-customer-service-test
+
+services:
+  web:
+    image: ai-customer-service:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Database__Provider: Sqlite
+      Database__ConnectionString: Data Source=/app/data/runtime/customer-service.db
+      Database__Initialize: "true"
+      Authentication__Authority: ${AI_CUSTOMER_SERVICE_AUTHORITY:-}
+      Authentication__Issuer: ${AI_CUSTOMER_SERVICE_AUTH_ISSUER:-local-docker-test}
+      Authentication__Audience: ${AI_CUSTOMER_SERVICE_AUTH_AUDIENCE:-local-docker-test}
+      Authentication__SigningKey: ${AI_CUSTOMER_SERVICE_AUTH_SIGNING_KEY-local-docker-test-signing-key-0123456789-abcdefghijklmnopqrstuvwxyz}
+      Authentication__AccountClaim: ${AI_CUSTOMER_SERVICE_AUTH_ACCOUNT_CLAIM:-accountId}
+      Authentication__ClientId: ${AI_CUSTOMER_SERVICE_AUTH_CLIENT_ID:-}
+      Authentication__Scope: ${AI_CUSTOMER_SERVICE_AUTH_SCOPE:-openid profile}
+      LocalAuthentication__Enabled: ${AI_CUSTOMER_SERVICE_LOCAL_LOGIN:-true}
+      LocalAuthentication__AccountId: local-test-admin
+      Assistants__Items__0__Id: local-test-assistant
+      Assistants__Items__0__Name: Docker 测试助手
+      Assistants__Items__0__Language: zh-CN
+      Assistants__Items__0__AllowAnonymous: "true"
+      Realtime__VisitorTicket__SigningKey: local-docker-test-visitor-ticket-0123456789-abcdefghijklmnopqrstuvwxyz
+      Realtime__RabbitMq__Enabled: "true"
+      Realtime__RabbitMq__HostName: rabbitmq
+      Realtime__RabbitMq__Port: "5672"
+      Realtime__RabbitMq__VirtualHost: /
+      Realtime__RabbitMq__UserName: local-test
+      Realtime__RabbitMq__Password: local-rabbit-password-2026
+      Realtime__Redis__Enabled: "true"
+      Realtime__Redis__ConnectionString: redis:6379,abortConnect=false,allowAdmin=true
+      Quartz__Owner__Enabled: "true"
+      Quartz__Owner__DatabasePath: /app/data/runtime/quartz.db
+      Quartz__Dashboard__AllowedAccountIds__0: local-test-admin
+    ports:
+      - "127.0.0.1:18082:8080"
+    volumes:
+      - customer-service-data:/app/data/runtime
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: docker.m.daocloud.io/library/redis:8.10
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  rabbitmq:
+    image: docker.m.daocloud.io/library/rabbitmq:4.4-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: local-test
+      RABBITMQ_DEFAULT_PASS: local-rabbit-password-2026
+      RABBITMQ_DEFAULT_VHOST: /
+    ports:
+      - "127.0.0.1:18083:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+
+volumes:
+  customer-service-data:
+  redis-data:
+  rabbitmq-data:
