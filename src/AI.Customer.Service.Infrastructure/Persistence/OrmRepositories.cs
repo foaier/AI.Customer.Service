@@ -5,6 +5,33 @@ using Microsoft.EntityFrameworkCore;
 namespace AI.Customer.Service.Infrastructure.Persistence;
 
 /// <summary>
+/// 与业务库同事务保存的实时 Outbox 仓储。
+/// </summary>
+/// <param name="db"> 共享事务 ORM 上下文。 </param>
+public sealed class RealtimeOutboxRepository(CustomerServiceDbContext db) : IRealtimeOutboxRepository
+{
+    /// <summary>
+    /// 按创建顺序读取已到期且租约空闲的有限事件批次。
+    /// </summary>
+    public Task<List<RealtimeOutbox>> DueAsync(DateTime now, int limit, CancellationToken ct) =>
+        db.Set<RealtimeOutbox>().AsNoTracking()
+            .Where(x => x.PublishedAt == null && x.DueAt <= now && (x.LeaseUntil == null || x.LeaseUntil <= now))
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Take(limit).ToListAsync(ct);
+
+    /// <summary>
+    /// 事务外只读时不跟踪，事务内跟踪租约和发布状态变更。
+    /// </summary>
+    public Task<RealtimeOutbox?> FindAsync(string id, CancellationToken ct) =>
+        (db.Database.CurrentTransaction is null ? db.Set<RealtimeOutbox>().AsNoTracking() : db.Set<RealtimeOutbox>())
+            .SingleOrDefaultAsync(x => x.Id == id, ct);
+
+    /// <summary>
+    /// 将事件加入共享事务。
+    /// </summary>
+    public void Add(RealtimeOutbox value) => db.Add(value);
+}
+
+/// <summary>
 /// Conversation owner 的类型化 ORM 仓储，完整隔离条件不向应用层泄露 DbSet。
 /// </summary>
 /// <param name="db"> 共享事务上下文。 </param>
@@ -31,7 +58,7 @@ public sealed class ConversationRepository(CustomerServiceDbContext db) : IConve
     /// </summary>
     public void AddTurn(AiTurn value) => db.Add(value);
     /// <summary>
-    /// 按租户、组织、会话、助手和大会范围查找指定 AI 轮次。
+    /// 按会话和助手范围查找指定 AI 轮次。
     /// </summary>
     public Task<AiTurn?> TurnAsync(Scope scope, string id, CancellationToken ct) =>
         InScope<AiTurn>(scope).SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -114,10 +141,10 @@ public sealed class ConversationRepository(CustomerServiceDbContext db) : IConve
             .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct);
 
     /// <summary>
-    /// 查询始终绑定租户、组织、会话、助手和大会。
+    /// 查询始终绑定服务端确认的会话和助手。
     /// </summary>
     private IQueryable<T> InScope<T>(Scope scope) where T : ConversationAggregate =>
-        db.Set<T>().Where(x => x.ConversationId == scope.ConversationId && x.AssistantConfigId == scope.AssistantConfigId && x.BventId == scope.BventId);
+        db.Set<T>().Where(x => x.ConversationId == scope.ConversationId && x.AssistantConfigId == scope.AssistantConfigId);
 }
 
 /// <summary>
@@ -165,7 +192,7 @@ public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptio
         if (!string.IsNullOrWhiteSpace(email))
         {
             query = query.Where(x => db.Set<Waiting>().Any(waiting => waiting.ConversationId == x.ConversationId &&
-                waiting.AssistantConfigId == x.AssistantConfigId && waiting.BventId == x.BventId &&
+                waiting.AssistantConfigId == x.AssistantConfigId &&
                 waiting.EpisodeId == x.Id && waiting.Email == email));
         }
         if (closedFrom is not null) query = query.Where(x => x.FinishedAt >= closedFrom);
@@ -218,7 +245,7 @@ public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptio
     /// 所有客服会话聚合均保留完整可信范围。
     /// </summary>
     private IQueryable<T> InScope<T>(Scope scope) where T : ConversationAggregate =>
-        db.Set<T>().Where(x => x.ConversationId == scope.ConversationId && x.AssistantConfigId == scope.AssistantConfigId && x.BventId == scope.BventId);
+        db.Set<T>().Where(x => x.ConversationId == scope.ConversationId && x.AssistantConfigId == scope.AssistantConfigId);
 }
 
 /// <summary>
@@ -275,7 +302,7 @@ public sealed class FollowupRepository(CustomerServiceDbContext db) : IFollowupR
     /// 按完整会话范围和原接待周期查找跟进工单。
     /// </summary>
     public Task<Followup?> FindAsync(Scope s, string episode, CancellationToken ct) =>
-        db.Set<Followup>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.EpisodeId == episode && x.AssistantConfigId == s.AssistantConfigId && x.BventId == s.BventId, ct);
+        db.Set<Followup>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.EpisodeId == episode && x.AssistantConfigId == s.AssistantConfigId, ct);
     /// <summary>
     /// 将跟进工单加入当前上下文，等待共享事务提交。
     /// </summary>
@@ -284,7 +311,7 @@ public sealed class FollowupRepository(CustomerServiceDbContext db) : IFollowupR
     /// 按完整会话范围和原接待周期读取最终邮件回复。
     /// </summary>
     public Task<FollowupResponse?> ResponseAsync(Scope s, string episode, CancellationToken ct) =>
-        db.Set<FollowupResponse>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.EpisodeId == episode && x.AssistantConfigId == s.AssistantConfigId && x.BventId == s.BventId, ct);
+        db.Set<FollowupResponse>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.EpisodeId == episode && x.AssistantConfigId == s.AssistantConfigId, ct);
     /// <summary>
     /// 将最终邮件回复正文加入当前上下文，等待共享事务提交。
     /// </summary>
@@ -336,13 +363,13 @@ public sealed class SurveyRepository(CustomerServiceDbContext db) : ISurveyRepos
     /// 按完整会话范围、轮次和证据类型查找已有证据，供幂等校验使用。
     /// </summary>
     public Task<ResolutionEvidence?> EvidenceAsync(Scope s, string turn, string kind, CancellationToken ct) =>
-        db.Set<ResolutionEvidence>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId && x.BventId == s.BventId &&
+        db.Set<ResolutionEvidence>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId &&
             x.TurnId == turn && x.Kind == kind, ct);
     /// <summary>
     /// 读取完整会话范围内唯一的满意度调查，不创建新调查。
     /// </summary>
     public Task<Survey?> FindAsync(Scope s, CancellationToken ct) =>
-        db.Set<Survey>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId && x.BventId == s.BventId, ct);
+        db.Set<Survey>().SingleOrDefaultAsync(x => x.ConversationId == s.ConversationId && x.AssistantConfigId == s.AssistantConfigId, ct);
     /// <summary>
     /// 将经过资格校验的满意度调查加入当前上下文，等待共享事务提交。
     /// </summary>
