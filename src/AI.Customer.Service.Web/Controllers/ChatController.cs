@@ -58,8 +58,6 @@ public sealed class ChatController(RequestAccess request, IAssistantRegistry ass
             returnObj = new
             {
                 assistantConfigId = value.Id,
-                value.BventId,
-                scopeType = value.BventId is null ? "ORGANIZATION" : "EVENT",
                 resolvedLanguage = value.Language
             }
         };
@@ -95,10 +93,6 @@ public sealed class ChatController(RequestAccess request, IAssistantRegistry ass
         var extension = command.Extensions?.GetValueOrDefault("event-assistant");
         var existing = await conversations.FindAsync(command.SessionId, ct);
         var assistant = assistants.Require(extension?.AssistantConfigId ?? existing?.AssistantConfigId ?? "");
-        if (!string.IsNullOrEmpty(extension?.BventId) && extension.BventId != assistant.BventId)
-        {
-            throw BusinessException.Forbidden("大会引用与可信助手不一致");
-        }
         var conversation = await runtime.CreateAsync(request.Actor, assistant, Guard.Text(command.SessionId, "会话"), ct);
         Response.ContentType = "text/event-stream; charset=utf-8";
         Response.Headers.CacheControl = "no-store";
