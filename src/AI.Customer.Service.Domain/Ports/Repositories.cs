@@ -14,6 +14,27 @@ public interface IUnitOfWork
 }
 
 /// <summary>
+/// 可靠实时事件的唯一持久化访问端口。
+/// </summary>
+public interface IRealtimeOutboxRepository
+{
+    /// <summary>
+    /// 按到期顺序读取有界的待发布事件。
+    /// </summary>
+    Task<List<RealtimeOutbox>> DueAsync(DateTime now, int limit, CancellationToken ct);
+
+    /// <summary>
+    /// 在当前事务内读取并跟踪指定事件。
+    /// </summary>
+    Task<RealtimeOutbox?> FindAsync(string id, CancellationToken ct);
+
+    /// <summary>
+    /// 把事件加入当前业务或 Relay 事务。
+    /// </summary>
+    void Add(RealtimeOutbox value);
+}
+
+/// <summary>
 /// Conversation owner 的唯一会话、轮次及消息写入端口。
 /// </summary>
 public interface IConversationRepository
