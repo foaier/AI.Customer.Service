@@ -47,7 +47,10 @@ public sealed class CustomerServiceDbContext(DbContextOptions<CustomerServiceDbC
         Configure<RoutingConfiguration>(model, "cs_reception_configuration");
         Configure<CalendarPolicy>(model, "cs_reception_calendar");
         Configure<ChatNotificationConfiguration>(model, "cs_chat_notification_configuration");
+        Configure<RealtimeOutbox>(model, "cs_realtime_outbox");
         model.Entity<ChatNotificationConfiguration>().Property(x => x.PublicBaseUrl).HasMaxLength(256);
+        model.Entity<RealtimeOutbox>().HasIndex(x => new { x.PublishedAt, x.DueAt, x.CreatedAt });
+        model.Entity<RealtimeOutbox>().ToTable(t => t.HasCheckConstraint("ck_realtime_outbox_attempts", "attempts >= 0"));
 
         Json(model.Entity<ChatNotificationConfiguration>().Property(x => x.ChatGroup));
         model.Entity<ChatNotificationConfiguration>().HasIndex(x => x.Id).IsUnique();
