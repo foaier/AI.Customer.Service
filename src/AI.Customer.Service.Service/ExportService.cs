@@ -54,7 +54,6 @@ public sealed class ExportService(IConversationRepository conversations, ISurvey
 
             output.Add(new ConversationExportItem(
                 value.Id,
-                value.BventId,
                 aiMessages,
                 humanMessages,
                 human.Count > 10000,
@@ -116,7 +115,6 @@ public sealed record ConversationExportPage(
 /// </summary>
 public sealed record ConversationExportItem(
     string ConversationId,
-    string? BventId,
     IReadOnlyList<ConversationExportMessage> AiMessages,
     IReadOnlyList<ConversationExportHumanMessage> HumanMessages,
     bool HumanMessagesTruncated,
