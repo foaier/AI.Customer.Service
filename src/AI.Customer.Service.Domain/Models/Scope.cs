@@ -3,10 +3,13 @@ namespace AI.Customer.Service.Domain.Models;
 /// <summary>
 /// 由认证和持久会话绑定的可信业务范围，客户端不得覆盖归属。
 /// </summary>
-/// <param name="ConversationId"> AI 与人工共享的会话标识。 </param>
-/// <param name="AssistantConfigId"> 可信助手配置引用。 </param>
-/// <param name="BventId"> 可空的大会引用。 </param>
-public sealed record Scope(string ConversationId, string AssistantConfigId, string? BventId);
+/// <param name="ConversationId">
+/// AI 与人工共享的会话标识。
+/// </param>
+/// <param name="AssistantConfigId">
+/// 可信助手配置引用。
+/// </param>
+public sealed record Scope(string ConversationId, string AssistantConfigId);
 
 /// <summary>
 /// 经 JWT 和用户中心确认的请求主体，不保存令牌。
@@ -48,11 +51,6 @@ public abstract class ConversationAggregate : Aggregate
     public string AssistantConfigId { get; set; } = "";
 
     /// <summary>
-    /// 来源大会引用，空表示非展会场景。
-    /// </summary>
-    public string? BventId { get; set; }
-
-    /// <summary>
     /// 原会话的访客账号，仅用于归属校验。
     /// </summary>
     public string PrincipalId { get; set; } = "";
@@ -60,5 +58,5 @@ public abstract class ConversationAggregate : Aggregate
     /// <summary>
     /// 取得跨 owner 端口使用的不可变完整范围。
     /// </summary>
-    public Scope Scope => new(ConversationId, AssistantConfigId, BventId);
+    public Scope Scope => new(ConversationId, AssistantConfigId);
 }
