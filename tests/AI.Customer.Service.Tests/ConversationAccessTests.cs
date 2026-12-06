@@ -7,6 +7,7 @@ using System.Text.Json;
 using AI.Customer.Service.Domain.Models;
 using AI.Customer.Service.Infrastructure.Configuration;
 using AI.Customer.Service.Infrastructure.Persistence;
+using AI.Customer.Service.Web.Realtime;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -18,7 +19,29 @@ namespace AI.Customer.Service.Tests;
 public sealed partial class WorkflowTests
 {
     /// <summary>
-    /// 真实匿名 HTTP 和 WebSocket 只能访问签发会话，凭据到期/撤销立即失效。
+    /// 客服外部账号失效后，定时授权复核撤销该连接的敏感事件订阅。
+    /// </summary>
+    [TestMethod]
+    public async Task RevokedAgentAccountIsRemovedFromRealtimeSubscriptions()
+    {
+        await application.ConfigureAsync();
+        var registry = application.Services.GetRequiredService<IRealtimeSubscriptionRegistry>();
+        var instance = application.Services.GetRequiredService<RealtimeInstanceIdentity>();
+        var now = application.Clock.GetUtcNow();
+        var connection = new RealtimeConnection("revoked-agent-connection", "agent", instance.Value, "agent-a",
+            "assistant-a", null, false, now, now.AddSeconds(90));
+        await registry.AddAsync(connection, CancellationToken.None);
+
+        application.DirectoryPort.Disabled.Add("agent-a");
+        application.Clock.Advance(TimeSpan.FromSeconds(61));
+        await application.Services.GetRequiredService<RealtimeConnectionMonitorWorker>().RunOnceAsync(CancellationToken.None);
+
+        Assert.AreEqual(0, (await registry.AgentsAsync("assistant-a", CancellationToken.None)).Count);
+        Assert.AreEqual(0, (await registry.InstanceAsync(instance.Value, CancellationToken.None)).Count);
+    }
+
+    /// <summary>
+    /// 匿名 HTTP 和访客 Hub 票据只能访问签发会话，凭据到期或撤销后拒绝补发。
     /// </summary>
     [TestMethod]
     public async Task AnonymousCredentialIsHashedScopedAndRevocable()
@@ -51,18 +74,35 @@ public sealed partial class WorkflowTests
             Assert.AreEqual(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(credential))), grant.CredentialHash);
             Assert.IsFalse(await db.Set<AiTurn>().AnyAsync());
         }
+        var issued = await SendAsync(guest, HttpMethod.Post, "/api/customer-service/realtime/visitor-ticket", new { conversationId = id });
+        var hubTicket = issued.GetProperty("token").GetString()!;
+        await SendAsync(guest, HttpMethod.Post, "/api/customer-service/realtime/visitor-ticket", new { conversationId = other }, HttpStatusCode.Forbidden);
+        using var hubHttp = application.CreateClient();
+        using var negotiate = await hubHttp.PostAsync("/hubs/visitor/negotiate?negotiateVersion=1&access_token=" + Uri.EscapeDataString(hubTicket), null);
+        Assert.AreEqual(HttpStatusCode.OK, negotiate.StatusCode);
+        using var negotiation = JsonDocument.Parse(await negotiate.Content.ReadAsStringAsync());
+        var connectionToken = negotiation.RootElement.GetProperty("connectionToken").GetString()!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var socketClient = application.Server.CreateWebSocketClient();
-        var prefix = "ws://localhost/api/customer-service/realtime/ws?credential=" + credential + "&agent=false&afterSeq=0&conversationId=";
-        using var socket = await socketClient.ConnectAsync(new Uri(prefix + id), timeout.Token);
-        var buffer = new byte[32768];
-        var first = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
-        Assert.AreEqual(WebSocketMessageType.Text, first.MessageType);
-        StringAssert.Contains(Encoding.UTF8.GetString(buffer, 0, first.Count), "snapshot");
+        var path = "ws://localhost/hubs/visitor?id=" + Uri.EscapeDataString(connectionToken) +
+                   "&access_token=" + Uri.EscapeDataString(hubTicket) + "&conversationId=" + Uri.EscapeDataString(other);
+        using var socket = await socketClient.ConnectAsync(new Uri(path), timeout.Token);
+        var handshake = Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e");
+        await socket.SendAsync(handshake, WebSocketMessageType.Text, true, timeout.Token);
+        var buffer = new byte[4096];
+        var handshakeResponse = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token);
+        Assert.AreEqual(WebSocketMessageType.Text, handshakeResponse.MessageType);
+        StringAssert.Contains(Encoding.UTF8.GetString(buffer, 0, handshakeResponse.Count), "{}\u001e");
+        var registry = application.Services.GetRequiredService<IRealtimeSubscriptionRegistry>();
+        IReadOnlyList<RealtimeConnection> scopedConnections = [];
+        for (var attempt = 0; attempt < 50 && scopedConnections.Count == 0; attempt++)
+        {
+            scopedConnections = await registry.VisitorsAsync(id, timeout.Token);
+            if (scopedConnections.Count == 0) await Task.Delay(20, timeout.Token);
+        }
+        Assert.AreEqual(1, scopedConnections.Count);
+        Assert.AreEqual(0, (await registry.VisitorsAsync(other, timeout.Token)).Count);
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", timeout.Token);
-        using var denied = await socketClient.ConnectAsync(new Uri(prefix + other), timeout.Token);
-        Assert.AreEqual(WebSocketMessageType.Close, (await denied.ReceiveAsync(buffer.AsMemory(), timeout.Token)).MessageType);
-        Assert.AreEqual(WebSocketCloseStatus.PolicyViolation, denied.CloseStatus);
         guest.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
         using (var mixed = await guest.GetAsync("/api/agent/history_detail?sessionId=" + id)) Assert.AreEqual(HttpStatusCode.Unauthorized, mixed.StatusCode);
         guest.DefaultRequestHeaders.Authorization = null;
