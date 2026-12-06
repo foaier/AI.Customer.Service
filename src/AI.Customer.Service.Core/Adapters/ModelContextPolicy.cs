@@ -37,10 +37,6 @@ internal sealed class ModelContextPolicy(Scope scope, string? turnId, string? tr
     {
         headers.Set("X-Session-Id", scope.ConversationId);
         headers.Set("X-Assistant-Config-Id", scope.AssistantConfigId);
-        if (scope.BventId is not null)
-        {
-            headers.Set("X-Bvent-Id", scope.BventId);
-        }
         if (turnId is not null)
         {
             headers.Set("X-Turn-Id", turnId);
