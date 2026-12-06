@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
@@ -10,7 +11,6 @@ using AI.Customer.Service.Domain.Models;
 using AI.Customer.Service.Domain.Ports;
 using AI.Customer.Service.Infrastructure.Configuration;
 using AI.Customer.Service.Infrastructure.Persistence;
-using AI.Customer.Service.Service.Workers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -27,18 +26,23 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace AI.Customer.Service.Tests;
 
 /// <summary>
-/// 真实 MVC、JWT、SQLite 事务和 WebSocket 的隔离宿主，外部账号、模型和网关明确替身。
+/// 真实 MVC、JWT、SQLite 事务和 SignalR 的隔离宿主，外部账号、模型和网关明确替身。
 /// </summary>
 public sealed class TestApplication : WebApplicationFactory<Program>
 {
     /// <summary>
     /// 测试专用临时数据库目录，绝不使用应用默认数据库。
     /// </summary>
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "ai-customer-service-tests", Guid.NewGuid().ToString("N"));
+    private readonly string directory;
+    private readonly bool removeDirectoryOnDispose;
     /// <summary>
     /// 只供测试签发和验证的密钥，不进入运行配置。
     /// </summary>
     private const string SigningKey = "tests-only-012345678901234567890123456789";
+    /// <summary>
+    /// 只供访客 Hub 票据测试签名的隔离密钥。
+    /// </summary>
+    public const string VisitorTicketSigningKey = "tests-only-visitor-ticket-012345678901234567";
     /// <summary>
     /// 可控时钟从营业时间开始，不修改系统时钟。
     /// </summary>
@@ -60,9 +64,47 @@ public sealed class TestApplication : WebApplicationFactory<Program>
     /// </summary>
     public TestNotification Notification { get; } = new();
     /// <summary>
+    /// 记录实时 Outbox 发布尝试并可控模拟 RabbitMQ 暂时不可用。
+    /// </summary>
+    public TestRealtimePublisher RealtimePublisher { get; } = new();
+    /// <summary>
     /// 隔离场景可配置新会话外部身份门禁。
     /// </summary>
     public bool ExternalIdentityRequired { get; init; }
+    /// <summary>
+    /// 控制测试宿主是否创建独立 Quartz Scheduler Owner 和 SQLite JobStore。
+    /// </summary>
+    public bool QuartzOwnerEnabled { get; init; }
+    /// <summary>
+    /// 控制测试宿主是否映射仅供开发环境使用的本地登录端点。
+    /// </summary>
+    public bool LocalAuthenticationEnabled { get; init; }
+    /// <summary>
+    /// 可替换测试专用访客票据签名密钥，用空值模拟缺失部署配置。
+    /// </summary>
+    public string? VisitorTicketSigningKeyOverride { get; init; }
+
+    /// <summary>
+    /// 创建使用独立临时目录的测试宿主。
+    /// </summary>
+    public TestApplication() : this(null, true)
+    {
+    }
+
+    /// <summary>
+    /// 创建可复用指定隔离目录的测试宿主，用于验证进程重启后的调度持久化。
+    /// </summary>
+    /// <param name="testDirectory">
+    /// 可选的测试专用数据库目录。
+    /// </param>
+    /// <param name="removeDirectoryOnDispose">
+    /// 释放宿主后是否删除该测试目录。
+    /// </param>
+    public TestApplication(string? testDirectory, bool removeDirectoryOnDispose = true)
+    {
+        directory = testDirectory ?? Path.Combine(Path.GetTempPath(), "ai-customer-service-tests", Guid.NewGuid().ToString("N"));
+        this.removeDirectoryOnDispose = removeDirectoryOnDispose;
+    }
 
     /// <summary>
     /// 替换外部依赖和数据源，其余正式应用代码保持真实装配。
@@ -71,12 +113,25 @@ public sealed class TestApplication : WebApplicationFactory<Program>
     {
         Directory.CreateDirectory(directory);
         builder.UseEnvironment("Development");
+        builder.UseSetting("Quartz:Owner:Enabled", QuartzOwnerEnabled.ToString());
+        builder.UseSetting("Quartz:Owner:DatabasePath", Path.Combine(directory, "quartz.db"));
+        builder.UseSetting("LocalAuthentication:Enabled", LocalAuthenticationEnabled.ToString());
+        builder.UseSetting("LocalAuthentication:AccountId", "quartz-admin");
+        builder.UseSetting("Authentication:Issuer", "tests");
+        builder.UseSetting("Authentication:Audience", "tests");
+        builder.UseSetting("Authentication:SigningKey", SigningKey);
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Database:ConnectionString"] = "Data Source=" + Path.Combine(directory, "test.db"),
             ["Authentication:Issuer"] = "tests",
             ["Authentication:Audience"] = "tests",
             ["Authentication:SigningKey"] = SigningKey,
+            ["Realtime:VisitorTicket:SigningKey"] = VisitorTicketSigningKeyOverride ?? VisitorTicketSigningKey,
+            ["Quartz:Owner:Enabled"] = QuartzOwnerEnabled.ToString(),
+            ["Quartz:Owner:DatabasePath"] = Path.Combine(directory, "quartz.db"),
+            ["Quartz:Dashboard:AllowedAccountIds:0"] = "quartz-admin",
+            ["LocalAuthentication:Enabled"] = LocalAuthenticationEnabled.ToString(),
+            ["LocalAuthentication:AccountId"] = "quartz-admin",
             ["Assistants:Items:0:Id"] = "assistant-a",
             ["Assistants:Items:0:Name"] = "测试助手",
             ["Assistants:Items:0:AllowAnonymous"] = "true",
@@ -95,12 +150,8 @@ public sealed class TestApplication : WebApplicationFactory<Program>
             services.AddSingleton<IChatModel>(ModelPort ?? Model);
             services.RemoveAll<INotificationPort>();
             services.AddSingleton<INotificationPort>(Notification);
-            var workers = services.Where(x => x.ServiceType == typeof(IHostedService) &&
-                (x.ImplementationType == typeof(ReliableTaskWorker) || x.ImplementationType == typeof(SurveyRecoveryWorker))).ToList();
-            foreach (var worker in workers)
-            {
-                services.Remove(worker);
-            }
+            services.RemoveAll<IRealtimeEventPublisher>();
+            services.AddSingleton<IRealtimeEventPublisher>(RealtimePublisher);
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
             {
                 options.Authority = null;
@@ -145,6 +196,26 @@ public sealed class TestApplication : WebApplicationFactory<Program>
             Expires = DateTime.Now.AddMinutes(expired ? -1 : 10),
             Subject = new ClaimsIdentity([new Claim("accountId", account)]),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256)
+        });
+
+    /// <summary>
+    /// 生成限定单会话和访客 Hub audience 的测试凭据，可显式构造过期凭据。
+    /// </summary>
+    public static string VisitorTicket(string account, string conversationId, string assistantConfigId, bool expired = false, bool guest = false) =>
+        new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "AI.Customer.Service",
+            Audience = "AI.Customer.Service.VisitorHub",
+            IssuedAt = DateTime.Now.AddMinutes(-2),
+            NotBefore = DateTime.Now.AddMinutes(-2),
+            Expires = DateTime.Now.AddMinutes(expired ? -1 : 2),
+            Subject = new ClaimsIdentity([
+                new Claim("accountId", account),
+                new Claim("conversation_id", conversationId),
+                new Claim("assistant_config_id", assistantConfigId),
+                new Claim("realtime_guest", guest ? "true" : "false")
+            ]),
+            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(VisitorTicketSigningKey)), SecurityAlgorithms.HmacSha256)
         });
 
     /// <summary>
@@ -213,7 +284,7 @@ public sealed class TestApplication : WebApplicationFactory<Program>
         await base.DisposeAsync();
         SqliteClearPools();
         var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "ai-customer-service-tests")) + Path.DirectorySeparatorChar;
-        if (Path.GetFullPath(directory).StartsWith(root, StringComparison.OrdinalIgnoreCase) && Directory.Exists(directory))
+        if (removeDirectoryOnDispose && Path.GetFullPath(directory).StartsWith(root, StringComparison.OrdinalIgnoreCase) && Directory.Exists(directory))
         {
             Directory.Delete(directory, recursive: true);
         }
@@ -223,6 +294,51 @@ public sealed class TestApplication : WebApplicationFactory<Program>
     /// 关闭测试 SQLite 连接池以释放 Windows 文件句柄。
     /// </summary>
     private static void SqliteClearPools() => SqliteConnection.ClearAllPools();
+}
+
+/// <summary>
+/// 验证 Outbox Relay 行为的可控发布端替身。
+/// </summary>
+public sealed class TestRealtimePublisher : IRealtimeEventPublisher
+{
+    private int failuresRemaining;
+
+    /// <summary>
+    /// 设置后续发布需要失败的次数，用于验证可靠重试。
+    /// </summary>
+    public int FailuresRemaining
+    {
+        get => Volatile.Read(ref failuresRemaining);
+        set => Volatile.Write(ref failuresRemaining, Math.Max(0, value));
+    }
+
+    /// <summary>
+    /// 返回已成功发布的刷新事件快照。
+    /// </summary>
+    public ConcurrentQueue<RealtimeEvent> Published { get; } = new();
+
+    /// <summary>
+    /// 模拟 publisher confirm 前失败，或记录已确认发布的事件。
+    /// </summary>
+    /// <param name="value">
+    /// 事务性 Outbox 转换得到的实时刷新事件。
+    /// </param>
+    /// <param name="ct">
+    /// 当前发布尝试的取消令牌。
+    /// </param>
+    public Task PublishAsync(RealtimeEvent value, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        while (true)
+        {
+            var remaining = Volatile.Read(ref failuresRemaining);
+            if (remaining <= 0) break;
+            if (Interlocked.CompareExchange(ref failuresRemaining, remaining - 1, remaining) == remaining)
+                throw new HttpRequestException("测试发布端暂不可用");
+        }
+        Published.Enqueue(value);
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>
