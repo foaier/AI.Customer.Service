@@ -5,11 +5,9 @@
 -- 范围：会话绑定服务端注册的助手，复合主键和 FK 约束业务引用。
 -- 约束：NOT NULL 禁止缺失必需事实，UNIQUE 保证幂等，CHECK 约束状态/租约/版本，FK 禁止跨组织引用。
 -- 删除：全部物理保留，不做逻辑删除；按依赖顺序归档清理，不删除未终结工单或待投递任务。
-
 -- 表 ai_anonymous_conversation_access：Conversation owner 的匿名访问授权；原始凭据只在创建响应中返回一次。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_anonymous_conversation_access.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_anonymous_conversation_access.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 ai_anonymous_conversation_access.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_anonymous_conversation_access.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_anonymous_conversation_access.credential_hash：256 位随机凭据的 SHA-256 摘要，不保存明文。；非空，业务必需。
 -- 字段 ai_anonymous_conversation_access.expires_at：固定七天有效期，本地时间。；非空，业务必需。
@@ -18,23 +16,19 @@
 -- 字段 ai_anonymous_conversation_access.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_anonymous_conversation_access_conversation_id：conversation_id；用于同归属业务键去重。
 -- 唯一索引 IX_ai_anonymous_conversation_access_credential_hash：credential_hash；用于同归属业务键去重。
-
 -- 表 ai_conversation_external_identity：Conversation owner 的不可覆盖第三方身份绑定；它不授予会话或客服权限。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_conversation_external_identity.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_conversation_external_identity.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
 -- 字段 ai_conversation_external_identity.bound_at：首次成功绑定的本地时间。；非空，业务必需。
--- 字段 ai_conversation_external_identity.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_conversation_external_identity.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_conversation_external_identity.external_auth_id：不透明第三方 cookie ID，最多 512 字符，不回显或进入通知载荷。；非空，业务必需。
 -- 字段 ai_conversation_external_identity.principal_id：原会话的访客账号，仅用于归属校验。；非空，业务必需。
 -- 字段 ai_conversation_external_identity.provider_code：当前仅接受 ADSALE，服务端固定。；非空，业务必需。
 -- 字段 ai_conversation_external_identity.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_conversation_external_identity_conversation_id_provider_~：conversation_id, provider_code；用于同归属业务键去重。
-
 -- 表 ai_conversation_generation：Conversation owner 的回复代次和当前轮次，人工与 AI 共用同一会话。；数据 owner：Conversation；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_conversation_generation.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_conversation_generation.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 ai_conversation_generation.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_conversation_generation.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_conversation_generation.created_at：首次创建本地时间。；非空，业务必需。
 -- 字段 ai_conversation_generation.current_turn_id：正在生成的 AI 轮次，拒绝并发轮次及迟到响应。；可空。
@@ -49,11 +43,9 @@
 -- 字段 ai_conversation_generation.updated_at：最后活动本地时间，不作为调查结束证据。；非空，业务必需。
 -- 字段 ai_conversation_generation.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_conversation_generation_id：id；用于同归属业务键去重。
-
 -- 表 ai_human_message：Conversation owner 的人工消息，所有周期共享递增序列。；数据 owner：Conversation；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_human_message.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_human_message.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 ai_human_message.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_human_message.client_msg_id：发送主体下稳定的消息幂等键。；非空，业务必需。
 -- 字段 ai_human_message.content：1 至 4000 字符纯文本。；非空，业务必需。
 -- 字段 ai_human_message.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
@@ -66,23 +58,19 @@
 -- 字段 ai_human_message.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_human_message_conversation_id_seq：conversation_id, seq；用于同归属业务键去重。
 -- 唯一索引 IX_ai_human_message_conversation_id_sender_id_client_msg_id：conversation_id, sender_id, client_msg_id；用于同归属业务键去重。
-
 -- 表 ai_human_receipt：单一会话主体的接收及已读水位，不能代替对方确认。；数据 owner：Conversation；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_human_receipt.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_human_receipt.actor_id：回执所属认证账号。；非空，业务必需。
 -- 字段 ai_human_receipt.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 ai_human_receipt.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_human_receipt.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_human_receipt.delivered_seq：只增不减的接收序列。；非空，业务必需。
 -- 字段 ai_human_receipt.principal_id：原会话的访客账号，仅用于归属校验。；非空，业务必需。
 -- 字段 ai_human_receipt.read_seq：不超过接收水位的已读序列。；非空，业务必需。
 -- 字段 ai_human_receipt.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_human_receipt_conversation_id_actor_id：conversation_id, actor_id；用于同归属业务键去重。
-
 -- 表 ai_resolution_evidence：Conversation owner 的模型结束候选或确定性用户结束信号，只保存引用及摘要，不复制正文。；数据 owner：Conversation；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_resolution_evidence.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_resolution_evidence.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 ai_resolution_evidence.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_resolution_evidence.confidence：模型候选置信度，用户确定性信号为空。；可空。
 -- 字段 ai_resolution_evidence.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_resolution_evidence.created_at：首次记录本地时间，同参数重放不改写。；非空，业务必需。
@@ -95,11 +83,9 @@
 -- 字段 ai_resolution_evidence.turn_id：证据来自的实际成功轮次。；非空，业务必需。
 -- 字段 ai_resolution_evidence.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_resolution_evidence_conversation_id_turn_id_kind：conversation_id, turn_id, kind；用于同归属业务键去重。
-
 -- 表 ai_resolution_survey：Conversation owner 的单次满意度事实，人工结束不会创建调查。；数据 owner：Conversation；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_resolution_survey.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_resolution_survey.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 ai_resolution_survey.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_resolution_survey.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_resolution_survey.displayed_at：实际展示回执时间，查询不能代填。；可空。
 -- 字段 ai_resolution_survey.epoch：创建时的 AI 回复代次，新用户轮次或人工接管后禁止首次评价和人工选择。；非空，业务必需。
@@ -113,12 +99,10 @@
 -- 字段 ai_resolution_survey.status：单次评价状态。；非空，业务必需。
 -- 字段 ai_resolution_survey.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_ai_resolution_survey_conversation_id：conversation_id；用于同归属业务键去重。
-
 -- 表 ai_turn：真实 AI 轮次及成功证据，失败回答不得进入调查资格；数据 owner：Conversation；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 ai_turn.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 ai_turn.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
 -- 字段 ai_turn.assistant_content：模型完整成功的展示文本；可空。
--- 字段 ai_turn.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 ai_turn.completed_at：完成或失败本地时间；可空。
 -- 字段 ai_turn.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 ai_turn.created_at：生成开始本地时间；非空，业务必需。
@@ -129,13 +113,11 @@
 -- 字段 ai_turn.user_content：本轮访客原始纯文本；非空，业务必需。
 -- 字段 ai_turn.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 查询索引 IX_ai_turn_conversation_id：conversation_id；用于组织队列或 Worker 有界恢复。
-
 -- 表 cs_agent_availability：组织级客服在线代次和租约，不授予成员资格；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_agent_availability.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_agent_availability.expires_at：ONLINE 心跳本地时间截止，旧代次不能续约；可空。
 -- 字段 cs_agent_availability.status：明确选择的展示状态；非空，业务必需。
 -- 字段 cs_agent_availability.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
-
 -- 表 cs_chat_notification_configuration：企业微信消息推送的持久开关和业务群配置。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_chat_notification_configuration.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_chat_notification_configuration.chat_group：SALES、VISITOR、FINANCE、EMP 对应的官方企微机器人 Hook ID；非空，业务必需。
@@ -143,13 +125,11 @@
 -- 字段 cs_chat_notification_configuration.public_base_url：客服站点 HTTPS 根地址，通知链接不携带凭据；非空，业务必需。
 -- 字段 cs_chat_notification_configuration.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_chat_notification_configuration_id：id；用于同归属业务键去重。
-
 -- 表 cs_command_receipt：不可变命令回执，同键重试仍需复核权限；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_command_receipt.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_command_receipt.action：明确的业务动作；非空，业务必需。
 -- 字段 cs_command_receipt.actor_id：首次命令主体；非空，业务必需。
 -- 字段 cs_command_receipt.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 cs_command_receipt.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_command_receipt.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 cs_command_receipt.created_at：首次成功命令的本地审计时间，重放不更新；非空，业务必需。
 -- 字段 cs_command_receipt.fingerprint：动作和原输入 SHA256 摘要；非空，业务必需。
@@ -159,12 +139,10 @@
 -- 字段 cs_command_receipt.trace_id：首次成功命令的服务端追踪标识；非空，业务必需。
 -- 字段 cs_command_receipt.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_command_receipt_conversation_id_actor_id_action_request_~：conversation_id, actor_id, action, request_id；用于同归属业务键去重。
-
 -- 表 cs_followup_form：原周期的留言表单及认领事实，回复另有生命周期。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_followup_form.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_followup_form.assigned_to：已认领客服，未认领为空。；可空。
 -- 字段 cs_followup_form.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 cs_followup_form.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_followup_form.claimed_at：首次认领本地时间。；可空。
 -- 字段 cs_followup_form.contact_name：可空称呼，最多 100 字符。；可空。
 -- 字段 cs_followup_form.content：主动留言为 1 至 4000 字符；仅邮箱跟进时为空字符串。；非空，业务必需。
@@ -180,11 +158,9 @@
 -- 字段 cs_followup_form.ticket_id：等待 owner 的工单号。；非空，业务必需。
 -- 字段 cs_followup_form.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_followup_form_conversation_id_episode_id：conversation_id, episode_id；用于同归属业务键去重。
-
 -- 表 cs_followup_receipt：按客服账号隔离的离线留言首次查看事实。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_followup_receipt.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_followup_receipt.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 cs_followup_receipt.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_followup_receipt.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 cs_followup_receipt.episode_id：固定原接待周期。；非空，业务必需。
 -- 字段 cs_followup_receipt.principal_id：原会话的访客账号，仅用于归属校验。；非空，业务必需。
@@ -192,12 +168,10 @@
 -- 字段 cs_followup_receipt.seen_by：正式认证客服账号。；非空，业务必需。
 -- 字段 cs_followup_receipt.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_followup_receipt_conversation_id_episode_id_seen_by：conversation_id, episode_id, seen_by；用于同归属业务键去重。
-
 -- 表 cs_followup_response：客服最终邮件回复，内容与可靠任务原子保存。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_followup_response.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_followup_response.actor_id：首次回复的认领客服。；非空，业务必需。
 -- 字段 cs_followup_response.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 cs_followup_response.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_followup_response.content：最多 10000 字符的最终纯文本回复。；非空，业务必需。
 -- 字段 cs_followup_response.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 cs_followup_response.created_at：首次回复本地时间。；非空，业务必需。
@@ -208,13 +182,11 @@
 -- 字段 cs_followup_response.ticket_id：唯一原工单引用。；非空，业务必需。
 -- 字段 cs_followup_response.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_followup_response_conversation_id_episode_id：conversation_id, episode_id；用于同归属业务键去重。
-
 -- 表 cs_handoff_episode：客服 owner 的一次人工申请及冻结路由，不复制账号主数据。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_handoff_episode.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_handoff_episode.agent_id：真实认领客服账号。；可空。
 -- 字段 cs_handoff_episode.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
 -- 字段 cs_handoff_episode.auto_close_at：ACTIVE 接待中最近客服回复后五分钟的自动结单截止。；可空。
--- 字段 cs_handoff_episode.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_handoff_episode.category：申请时冻结的咨询主题。；非空，业务必需。
 -- 字段 cs_handoff_episode.claimed_at：首次认领本地时间。；可空。
 -- 字段 cs_handoff_episode.classification_source：MODEL 或明确的降级原因。；非空，业务必需。
@@ -234,11 +206,9 @@
 -- 查询索引 IX_cs_handoff_episode_conversation_id：conversation_id；用于组织队列或 Worker 有界恢复。
 -- 查询索引 IX_cs_handoff_episode_assistant_config_id_status：assistant_config_id, status；用于组织队列或 Worker 有界恢复。
 -- 查询索引 IX_cs_handoff_episode_status_auto_close_at_id：status, auto_close_at, id；用于组织队列或 Worker 有界恢复。
-
 -- 表 cs_handoff_proposal：受限 AI 工具建议卡，访客确认后才创建人工周期。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_handoff_proposal.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_handoff_proposal.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
--- 字段 cs_handoff_proposal.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_handoff_proposal.confidence：模型置信度，范围 0 至 1。；非空，业务必需。
 -- 字段 cs_handoff_proposal.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 cs_handoff_proposal.created_at：建议创建本地时间。；非空，业务必需。
@@ -251,7 +221,6 @@
 -- 字段 cs_handoff_proposal.user_facing_reason：有界可展示说明，不允许可执行 URL。；非空，业务必需。
 -- 字段 cs_handoff_proposal.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 查询索引 IX_cs_handoff_proposal_conversation_id：conversation_id；用于组织队列或 Worker 有界恢复。
-
 -- 表 cs_reception_calendar：组织级营业日历，只影响新等待周期，既有本地时间期限保持冻结；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_reception_calendar.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_reception_calendar.calendar_version：业务规则版本，改变时区、时间或日期覆盖时必须升级；非空，业务必需。
@@ -263,19 +232,16 @@
 -- 字段 cs_reception_calendar.working_days：每周营业日，ISO 星期数字 1 至 7；旧数据缺省为周一至周五。；可空。
 -- 字段 cs_reception_calendar.zone：IANA 时区，默认中国标准时间；非空，业务必需。
 -- 唯一索引 IX_cs_reception_calendar_id：id；用于同归属业务键去重。
-
 -- 表 cs_reception_configuration：客服 owner 的组织级分组、成员关联和助手路由，整体版本提交。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_reception_configuration.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_reception_configuration.groups：四类本地接待组，账号只保存用户中心引用。；非空，业务必需。
 -- 字段 cs_reception_configuration.routes：每个助手的四类主题到本地组的映射。；非空，业务必需。
 -- 字段 cs_reception_configuration.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_reception_configuration_id：id；用于同归属业务键去重。
-
 -- 表 cs_reliable_task：带租约退避死信的副作用，核心事务只登记任务。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_reliable_task.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_reliable_task.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
 -- 字段 cs_reliable_task.attempts：当前人工恢复周期领取次数，上限五次。；非空，业务必需。
--- 字段 cs_reliable_task.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_reliable_task.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
 -- 字段 cs_reliable_task.created_at：任务登记本地时间。；非空，业务必需。
 -- 字段 cs_reliable_task.due_at：下次可领取本地时间。；非空，业务必需。
@@ -298,12 +264,10 @@
 -- 查询索引 IX_cs_reliable_task_conversation_id：conversation_id；用于组织队列或 Worker 有界恢复。
 -- 唯一索引 IX_cs_reliable_task_event_key：event_key；用于同归属业务键去重。
 -- 查询索引 IX_cs_reliable_task_kind_state_due_at：kind, state, due_at；用于组织队列或 Worker 有界恢复。
-
 -- 表 cs_waiting_workflow：独立的等待和联系方式聚合，期限在初始化时冻结且只按需推进。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_waiting_workflow.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_waiting_workflow.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
 -- 字段 cs_waiting_workflow.busy_at：T+10 用户提示本地时间期限。；非空，业务必需。
--- 字段 cs_waiting_workflow.bvent_id：来源大会引用，空表示非展会场景。；可空。
 -- 字段 cs_waiting_workflow.calendar_version：期限的业务日历版本。；非空，业务必需。
 -- 字段 cs_waiting_workflow.closes_at：冻结的营业结束本地时间。；非空，业务必需。
 -- 字段 cs_waiting_workflow.conversation_id：贯穿 AI、人工、调查及异步任务的会话引用。；非空，业务必需。
@@ -317,7 +281,6 @@
 -- 字段 cs_waiting_workflow.ticket_id：唯一跟进工单号，不代表邮件已发送。；可空。
 -- 字段 cs_waiting_workflow.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_waiting_workflow_conversation_id_episode_id：conversation_id, episode_id；用于同归属业务键去重。
-
 CREATE TABLE ai_conversation_generation (
     id character varying(128) NOT NULL,
     external_identity_required boolean NOT NULL,
@@ -333,13 +296,18 @@ CREATE TABLE ai_conversation_generation (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_conversation_generation" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_conversation_generation_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_conversation_identity CHECK (conversation_id = id AND epoch >= 1 AND next_seq >= 0)
+    CONSTRAINT ck_ai_conversation_generation_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_conversation_identity CHECK (
+        conversation_id = id
+        AND epoch >= 1
+        AND next_seq >= 0
+    )
 );
-
 
 CREATE TABLE cs_agent_availability (
     id character varying(128) NOT NULL,
@@ -347,9 +315,11 @@ CREATE TABLE cs_agent_availability (
     expires_at timestamp without time zone,
     version bigint NOT NULL,
     CONSTRAINT "PK_cs_agent_availability" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_agent_availability_scope CHECK (id <> '' AND version >= 1)
+    CONSTRAINT ck_cs_agent_availability_scope CHECK (
+        id <> ''
+        AND version >= 1
+    )
 );
-
 
 CREATE TABLE cs_chat_notification_configuration (
     id character varying(128) NOT NULL,
@@ -358,9 +328,11 @@ CREATE TABLE cs_chat_notification_configuration (
     chat_group text NOT NULL,
     version bigint NOT NULL,
     CONSTRAINT "PK_cs_chat_notification_configuration" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_chat_notification_configuration_scope CHECK (id <> '' AND version >= 1)
+    CONSTRAINT ck_cs_chat_notification_configuration_scope CHECK (
+        id <> ''
+        AND version >= 1
+    )
 );
-
 
 CREATE TABLE cs_reception_calendar (
     id character varying(128) NOT NULL,
@@ -373,9 +345,11 @@ CREATE TABLE cs_reception_calendar (
     overrides text NOT NULL,
     version bigint NOT NULL,
     CONSTRAINT "PK_cs_reception_calendar" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_reception_calendar_scope CHECK (id <> '' AND version >= 1)
+    CONSTRAINT ck_cs_reception_calendar_scope CHECK (
+        id <> ''
+        AND version >= 1
+    )
 );
-
 
 CREATE TABLE cs_reception_configuration (
     id character varying(128) NOT NULL,
@@ -383,9 +357,11 @@ CREATE TABLE cs_reception_configuration (
     routes text NOT NULL,
     version bigint NOT NULL,
     CONSTRAINT "PK_cs_reception_configuration" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_reception_configuration_scope CHECK (id <> '' AND version >= 1)
+    CONSTRAINT ck_cs_reception_configuration_scope CHECK (
+        id <> ''
+        AND version >= 1
+    )
 );
-
 
 CREATE TABLE ai_anonymous_conversation_access (
     id character varying(128) NOT NULL,
@@ -395,13 +371,14 @@ CREATE TABLE ai_anonymous_conversation_access (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_anonymous_conversation_access" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_anonymous_conversation_access_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_ai_anonymous_conversation_access_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT "FK_ai_anonymous_conversation_access_ai_conversation_generation~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE ai_conversation_external_identity (
     id character varying(128) NOT NULL,
@@ -411,14 +388,15 @@ CREATE TABLE ai_conversation_external_identity (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_conversation_external_identity" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_conversation_external_identity_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_ai_conversation_external_identity_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT ck_external_identity_provider CHECK (provider_code = 'ADSALE'),
     CONSTRAINT "FK_ai_conversation_external_identity_ai_conversation_generatio~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE ai_human_message (
     id character varying(128) NOT NULL,
@@ -432,14 +410,18 @@ CREATE TABLE ai_human_message (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_human_message" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_human_message_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_message_role CHECK (sender_role IN ('VISITOR', 'AGENT') AND seq > 0),
+    CONSTRAINT ck_ai_human_message_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_message_role CHECK (
+        sender_role IN ('VISITOR', 'AGENT')
+        AND seq > 0
+    ),
     CONSTRAINT "FK_ai_human_message_ai_conversation_generation_conversation_id" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE ai_human_receipt (
     id character varying(128) NOT NULL,
@@ -449,14 +431,18 @@ CREATE TABLE ai_human_receipt (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_human_receipt" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_human_receipt_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_receipt_watermark CHECK (read_seq >= 0 AND delivered_seq >= read_seq),
+    CONSTRAINT ck_ai_human_receipt_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_receipt_watermark CHECK (
+        read_seq >= 0
+        AND delivered_seq >= read_seq
+    ),
     CONSTRAINT "FK_ai_human_receipt_ai_conversation_generation_conversation_id" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE ai_resolution_evidence (
     id character varying(128) NOT NULL,
@@ -471,13 +457,14 @@ CREATE TABLE ai_resolution_evidence (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_resolution_evidence" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_resolution_evidence_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_ai_resolution_evidence_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT "FK_ai_resolution_evidence_ai_conversation_generation_conversat~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE ai_resolution_survey (
     id character varying(128) NOT NULL,
@@ -493,14 +480,19 @@ CREATE TABLE ai_resolution_survey (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_resolution_survey" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_resolution_survey_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_survey_state CHECK (status BETWEEN 0 AND 3 AND handoff_choice BETWEEN 0 AND 3 AND epoch >= 1),
+    CONSTRAINT ck_ai_resolution_survey_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_survey_state CHECK (
+        status BETWEEN 0 AND 3
+        AND handoff_choice BETWEEN 0 AND 3
+        AND epoch >= 1
+    ),
     CONSTRAINT "FK_ai_resolution_survey_ai_conversation_generation_conversatio~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE ai_turn (
     id character varying(128) NOT NULL,
@@ -514,13 +506,14 @@ CREATE TABLE ai_turn (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_ai_turn" PRIMARY KEY (id),
-    CONSTRAINT ck_ai_turn_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_ai_turn_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT "FK_ai_turn_ai_conversation_generation_conversation_id" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_command_receipt (
     id character varying(128) NOT NULL,
@@ -534,13 +527,14 @@ CREATE TABLE cs_command_receipt (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_command_receipt" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_command_receipt_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_cs_command_receipt_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT "FK_cs_command_receipt_ai_conversation_generation_conversation_~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_followup_form (
     id character varying(128) NOT NULL,
@@ -559,16 +553,32 @@ CREATE TABLE cs_followup_form (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_followup_form" PRIMARY KEY (id),
     CONSTRAINT "AK_cs_followup_form_conversation_id_episode_id" UNIQUE (conversation_id, episode_id),
-    CONSTRAINT ck_cs_followup_form_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_followup_assignee CHECK ((state = 'OPEN' AND assigned_to IS NULL) OR (state = 'CLAIMED' AND assigned_to IS NOT NULL)),
-    CONSTRAINT ck_followup_origin CHECK (origin IN ('FORM', 'EMAIL') AND (origin <> 'FORM' OR content <> '')),
+    CONSTRAINT ck_cs_followup_form_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_followup_assignee CHECK (
+        (
+            state = 'OPEN'
+            AND assigned_to IS NULL
+        )
+        OR (
+            state = 'CLAIMED'
+            AND assigned_to IS NOT NULL
+        )
+    ),
+    CONSTRAINT ck_followup_origin CHECK (
+        origin IN ('FORM', 'EMAIL')
+        AND (
+            origin <> 'FORM'
+            OR content <> ''
+        )
+    ),
     CONSTRAINT "FK_cs_followup_form_ai_conversation_generation_conversation_id" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_followup_response (
     id character varying(128) NOT NULL,
@@ -582,13 +592,14 @@ CREATE TABLE cs_followup_response (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_followup_response" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_followup_response_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_cs_followup_response_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT "FK_cs_followup_response_ai_conversation_generation_conversatio~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_handoff_episode (
     id character varying(128) NOT NULL,
@@ -610,16 +621,35 @@ CREATE TABLE cs_handoff_episode (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_handoff_episode" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_handoff_episode_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_episode_assignee CHECK (status NOT IN (1, 2, 3) OR agent_id IS NOT NULL),
-    CONSTRAINT ck_episode_auto_close CHECK ((status = 3 AND resolution_reason IS NOT NULL AND resolution_reason IN ('AGENT_MANUAL', 'VISITOR_INACTIVE_5M') AND auto_close_at IS NULL) OR (status <> 3 AND resolution_reason IS NULL AND (auto_close_at IS NULL OR status = 2))),
+    CONSTRAINT ck_cs_handoff_episode_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_episode_assignee CHECK (
+        status NOT IN (1, 2, 3)
+        OR agent_id IS NOT NULL
+    ),
+    CONSTRAINT ck_episode_auto_close CHECK (
+        (
+            status = 3
+            AND resolution_reason IS NOT NULL
+            AND resolution_reason IN ('AGENT_MANUAL', 'VISITOR_INACTIVE_5M')
+            AND auto_close_at IS NULL
+        )
+        OR (
+            status <> 3
+            AND resolution_reason IS NULL
+            AND (
+                auto_close_at IS NULL
+                OR status = 2
+            )
+        )
+    ),
     CONSTRAINT ck_episode_state CHECK (status BETWEEN 0 AND 4),
     CONSTRAINT "FK_cs_handoff_episode_ai_conversation_generation_conversation_~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_handoff_proposal (
     id character varying(128) NOT NULL,
@@ -634,14 +664,19 @@ CREATE TABLE cs_handoff_proposal (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_handoff_proposal" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_handoff_proposal_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_proposal_confidence CHECK (confidence >= 0 AND confidence <= 1 AND status BETWEEN 0 AND 3),
+    CONSTRAINT ck_cs_handoff_proposal_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_proposal_confidence CHECK (
+        confidence >= 0
+        AND confidence <= 1
+        AND status BETWEEN 0 AND 3
+    ),
     CONSTRAINT "FK_cs_handoff_proposal_ai_conversation_generation_conversation~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_reliable_task (
     id character varying(128) NOT NULL,
@@ -665,16 +700,41 @@ CREATE TABLE cs_reliable_task (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_reliable_task" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_reliable_task_scope CHECK (id <> '' AND version >= 1),
-    CONSTRAINT ck_task_lease CHECK ((state = 1 AND lease_id IS NOT NULL AND lease_until IS NOT NULL) OR (state <> 1 AND lease_id IS NULL AND lease_until IS NULL)),
-    CONSTRAINT ck_task_retry_audit CHECK (total_attempts >= attempts AND manual_retry_count >= 0 AND (manual_retry_count = 0 OR (last_retried_by IS NOT NULL AND last_retried_at IS NOT NULL))),
-    CONSTRAINT ck_task_state CHECK (state BETWEEN 0 AND 4 AND attempts BETWEEN 0 AND 5),
+    CONSTRAINT ck_cs_reliable_task_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_task_lease CHECK (
+        (
+            state = 1
+            AND lease_id IS NOT NULL
+            AND lease_until IS NOT NULL
+        )
+        OR (
+            state <> 1
+            AND lease_id IS NULL
+            AND lease_until IS NULL
+        )
+    ),
+    CONSTRAINT ck_task_retry_audit CHECK (
+        total_attempts >= attempts
+        AND manual_retry_count >= 0
+        AND (
+            manual_retry_count = 0
+            OR (
+                last_retried_by IS NOT NULL
+                AND last_retried_at IS NOT NULL
+            )
+        )
+    ),
+    CONSTRAINT ck_task_state CHECK (
+        state BETWEEN 0 AND 4
+        AND attempts BETWEEN 0 AND 5
+    ),
     CONSTRAINT "FK_cs_reliable_task_ai_conversation_generation_conversation_id" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_waiting_workflow (
     id character varying(128) NOT NULL,
@@ -691,14 +751,15 @@ CREATE TABLE cs_waiting_workflow (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_waiting_workflow" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_waiting_workflow_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_cs_waiting_workflow_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT ck_waiting_state CHECK (state BETWEEN 0 AND 6),
     CONSTRAINT "FK_cs_waiting_workflow_ai_conversation_generation_conversation~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT
 );
-
 
 CREATE TABLE cs_followup_receipt (
     id character varying(128) NOT NULL,
@@ -708,85 +769,62 @@ CREATE TABLE cs_followup_receipt (
     version bigint NOT NULL,
     conversation_id character varying(128) NOT NULL,
     assistant_config_id character varying(128) NOT NULL,
-    bvent_id character varying(128),
     principal_id character varying(128) NOT NULL,
     CONSTRAINT "PK_cs_followup_receipt" PRIMARY KEY (id),
-    CONSTRAINT ck_cs_followup_receipt_scope CHECK (id <> '' AND version >= 1),
+    CONSTRAINT ck_cs_followup_receipt_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
     CONSTRAINT "FK_cs_followup_receipt_ai_conversation_generation_conversation~" FOREIGN KEY (conversation_id) REFERENCES ai_conversation_generation (id) ON DELETE RESTRICT,
     CONSTRAINT "FK_cs_followup_receipt_cs_followup_form_conversation_id_episod~" FOREIGN KEY (conversation_id, episode_id) REFERENCES cs_followup_form (conversation_id, episode_id) ON DELETE RESTRICT
 );
 
-
 CREATE UNIQUE INDEX "IX_ai_anonymous_conversation_access_conversation_id" ON ai_anonymous_conversation_access (conversation_id);
-
 
 CREATE UNIQUE INDEX "IX_ai_anonymous_conversation_access_credential_hash" ON ai_anonymous_conversation_access (credential_hash);
 
-
 CREATE UNIQUE INDEX "IX_ai_conversation_external_identity_conversation_id_provider_~" ON ai_conversation_external_identity (conversation_id, provider_code);
-
 
 CREATE UNIQUE INDEX "IX_ai_conversation_generation_id" ON ai_conversation_generation (id);
 
-
 CREATE UNIQUE INDEX "IX_ai_human_message_conversation_id_sender_id_client_msg_id" ON ai_human_message (conversation_id, sender_id, client_msg_id);
-
 
 CREATE UNIQUE INDEX "IX_ai_human_message_conversation_id_seq" ON ai_human_message (conversation_id, seq);
 
-
 CREATE UNIQUE INDEX "IX_ai_human_receipt_conversation_id_actor_id" ON ai_human_receipt (conversation_id, actor_id);
-
 
 CREATE UNIQUE INDEX "IX_ai_resolution_evidence_conversation_id_turn_id_kind" ON ai_resolution_evidence (conversation_id, turn_id, kind);
 
-
 CREATE UNIQUE INDEX "IX_ai_resolution_survey_conversation_id" ON ai_resolution_survey (conversation_id);
-
 
 CREATE INDEX "IX_ai_turn_conversation_id" ON ai_turn (conversation_id);
 
-
 CREATE UNIQUE INDEX "IX_cs_chat_notification_configuration_id" ON cs_chat_notification_configuration (id);
-
 
 CREATE UNIQUE INDEX "IX_cs_command_receipt_conversation_id_actor_id_action_request_~" ON cs_command_receipt (conversation_id, actor_id, action, request_id);
 
-
 CREATE UNIQUE INDEX "IX_cs_followup_form_conversation_id_episode_id" ON cs_followup_form (conversation_id, episode_id);
-
 
 CREATE UNIQUE INDEX "IX_cs_followup_receipt_conversation_id_episode_id_seen_by" ON cs_followup_receipt (conversation_id, episode_id, seen_by);
 
-
 CREATE UNIQUE INDEX "IX_cs_followup_response_conversation_id_episode_id" ON cs_followup_response (conversation_id, episode_id);
-
 
 CREATE INDEX "IX_cs_handoff_episode_assistant_config_id_status" ON cs_handoff_episode (assistant_config_id, status);
 
-
 CREATE INDEX "IX_cs_handoff_episode_conversation_id" ON cs_handoff_episode (conversation_id);
-
 
 CREATE INDEX "IX_cs_handoff_episode_status_auto_close_at_id" ON cs_handoff_episode (status, auto_close_at, id);
 
-
 CREATE INDEX "IX_cs_handoff_proposal_conversation_id" ON cs_handoff_proposal (conversation_id);
-
 
 CREATE UNIQUE INDEX "IX_cs_reception_calendar_id" ON cs_reception_calendar (id);
 
-
 CREATE UNIQUE INDEX "IX_cs_reception_configuration_id" ON cs_reception_configuration (id);
-
 
 CREATE INDEX "IX_cs_reliable_task_conversation_id" ON cs_reliable_task (conversation_id);
 
-
 CREATE UNIQUE INDEX "IX_cs_reliable_task_event_key" ON cs_reliable_task (event_key);
 
-
 CREATE INDEX "IX_cs_reliable_task_kind_state_due_at" ON cs_reliable_task (kind, state, due_at);
-
 
 CREATE UNIQUE INDEX "IX_cs_waiting_workflow_conversation_id_episode_id" ON cs_waiting_workflow (conversation_id, episode_id);
