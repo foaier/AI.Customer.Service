@@ -159,7 +159,7 @@ public sealed class AgentFrameworkTests
             var session = request.Headers.GetValues("X-Session-Id").Single();
             Assert.AreEqual("turn-" + session, request.Headers.GetValues("X-Turn-Id").Single());
             Assert.AreEqual("trace-" + session, request.Headers.GetValues("X-Trace-Id").Single());
-            Assert.AreEqual("event-" + session, request.Headers.GetValues("X-Bvent-Id").Single());
+            Assert.AreEqual("assistant-" + session, request.Headers.GetValues("X-Assistant-Config-Id").Single());
             Assert.IsNull(request.Headers.Authorization, "无密钥的兼容端点不得收到占位认证头");
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             var messages = body.RootElement.GetProperty("messages").ToString();
@@ -173,22 +173,20 @@ public sealed class AgentFrameworkTests
         var model = Model(http);
         await Task.WhenAll(new[] { "a", "b" }.Select(async session =>
         {
-            var scope = new Scope(session, "assistant-a", "event-" + session);
+            var scope = new Scope(session, "assistant-" + session);
             var valid = new AiTurn
             {
                 ConversationId = session,
                 AssistantConfigId = scope.AssistantConfigId,
-                BventId = scope.BventId,
                 Status = "SUCCEEDED",
                 UserContent = "history-" + session,
                 AssistantContent = "answer-" + session
             };
-            var foreign = new AiTurn { Status = "SUCCEEDED", UserContent = "foreign-secret", AssistantContent = "secret" };
+            var foreign = new AiTurn { ConversationId = session, AssistantConfigId = "foreign-assistant", Status = "SUCCEEDED", UserContent = "foreign-secret", AssistantContent = "secret" };
             var failed = new AiTurn
             {
                 ConversationId = session,
                 AssistantConfigId = scope.AssistantConfigId,
-                BventId = scope.BventId,
                 Status = "FAILED",
                 UserContent = "failed-secret"
             };
@@ -371,7 +369,7 @@ public sealed class AgentFrameworkTests
     /// <summary>
     /// 固定可信会话输入，模型不能修改这些归属字段。
     /// </summary>
-    private static ModelRequest Input() => new(new("session-a", "assistant-a", null), "turn-a", "trace-a", [], "请问怎么入场？");
+    private static ModelRequest Input() => new(new("session-a", "assistant-a"), "turn-a", "trace-a", [], "请问怎么入场？");
 
     /// <summary>
     /// 完整枚举框架增量以覆盖最终完成与候选释放门禁。
