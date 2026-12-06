@@ -13,6 +13,13 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.10" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.10" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="10.0.15" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.9.0" />
+    <PackageReference Include="Quartz" Version="4.9.2" />
+    <PackageReference Include="Quartz.Extensions.Hosting" Version="4.9.2" />
+    <PackageReference Include="StackExchange.Redis" Version="2.13.23" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Quartz/Schema/tables_sqlite.sql" LogicalName="AI.Customer.Service.Web.Quartz.Schema.tables_sqlite.sql" />
   </ItemGroup>
 </Project>
