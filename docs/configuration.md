@@ -49,9 +49,9 @@ API 和 WebSocket 均验证 issuer、audience、签名和 exp，时钟容差为 
 | POST `/api/accountGroup/v1/list`                               | `Search, PageIndex, PageSize, Skip`，保留 PascalCase |
 | POST `/api/accountGroup/v1/accountDetails`                     | `AccountGroupId, Search, PageIndex, PageSize, Skip`，先核验组归属                |
 
-上述接口要求 `isSuccess=true` 和非空 `returnObj`。目录 pager 必须提供 pageIndex/pageSize/totalPage，游标绑定组、关键词和页大小，拒绝跨范围复用。外部账号组与本地四类客服业务组是不同事实，本地不修改用户中心数据。
+上述接口要求 `isSuccess=true` 和非空 `returnObj`。目录 pager 必须提供 pageIndex/pageSize/totalPage，游标绑定组、关键词和页大小，拒绝跨范围复用。外部账号组与本地客服组是不同事实，本地不修改用户中心数据。
 
-主题分类单次最多等待 5 秒，置信度达到 0.75 才采用分类，否则 OTHER。`TimeoutSeconds` 覆盖本次 Agent 运行的全部工具续轮，不是每次 HTTP 单独计时。框架工具循环固定最多 4 次模型响应，最多 8 个工具调用，单工具参数最多 4000 字符；不并行执行工具。SDK 自动重试关闭，业务可靠恢复沿用已有任务机制。
+唯一客服组关键词命中时直接分配；多组命中或没有命中时进行一次最多等待 5 秒的语义分类。模型置信度达到 0.75 且选中当前助手的有效候选组时采用结果，其余情况使用管理员配置的助手默认组。`TimeoutSeconds` 覆盖本次 Agent 运行的全部工具续轮，不是每次 HTTP 单独计时。框架工具循环固定最多 4 次模型响应，最多 8 个工具调用，单工具参数最多 4000 字符；不并行执行工具。SDK 自动重试关闭，业务可靠恢复沿用已有任务机制。
 
 每次模型响应都必须明确 stop 或 tool_calls，Agent 最终必须 stop；缺失结束、length、content_filter 或工具循环耗尽不能伪装成功。AI 输入/回答长度见接口 DTO 和领域校验，不接受模型携带身份或组信息。生成及所有工具续轮出站携带 session/turn/trace 和助手上下文；独立分类携带完整会话范围。无密钥时不发送占位 Authorization。
 
@@ -106,9 +106,9 @@ EMAIL 为建工单通知，payload 含 ticketId/conversationId，由网关根据
 
 企微仅允许 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send`，必须返回 `errcode=0`；官方机器人不保证事件键去重，可能重复提醒。需要严格去重时使用自有持久幂等网关。任务最多自动尝试 5 次，DEAD 需工作台人工恢复；关闭通道只暂停发送，不丢任务。
 
-设置页的“启用消息推送”保存到 `/api/customer-service/configuration/chat-notifications` 的 `enabled` 字段，默认关闭。只有部署 `Notifications:Enabled=true` 且持久配置 `enabled=true` 时，才登记新转人工企微通知并发送 EMAIL、EMAIL_REPLY、INTERNAL、HANDOFF_NOTIFY。两个开关任一关闭，已有投递任务暂停且不消耗重试次数；关闭期间不补建转人工通知，重新启用后仅继续已有任务。EVENT 转发同时受部署总开关和 `EventsEnabled` 控制；本地业务审计与系统故障转人工照常处理。
+设置页的“启用消息推送”保存到 `/api/customer-service/configuration/chat-notifications` 的 `enabled` 字段，默认关闭。每个动态客服组分别配置企业微信群机器人 Hook ID，组 ID 是接收方配置键；API 只返回是否已配置及掩码，不返回完整 Hook。只有部署 `Notifications:Enabled=true` 且持久配置 `enabled=true` 时，才登记新转人工企微通知并发送 EMAIL、EMAIL_REPLY、INTERNAL、HANDOFF_NOTIFY。两个开关任一关闭，已有投递任务暂停且不消耗重试次数；关闭期间不补建转人工通知，重新启用后仅继续已有任务。EVENT 转发同时受部署总开关和 `EventsEnabled` 控制；本地业务审计与系统故障转人工照常处理。通知登记时冻结组 ID、组名和接收方版本，修改接收方不会将既有通知改投到新群；管理页面可发送测试通知、检查失败记录及手动重试死信。
 
-配置接口只接收 `version`、`enabled`、`publicBaseUrl` 和四类 `chatGroup`；响应额外返回只读的 `deploymentEnabled`，供设置页提示服务器是否开放推送。群通道固定使用企业微信机器人。
+路由配置 `/api/customer-service/configuration` 管理动态客服组及助手路由：组可设置名称、职责、ANY/ALL 匹配词、排除词、大模型识别说明和经用户中心核验的成员；停用组用于归档并保留历史引用。每个助手显式配置可接待组和默认组。唯一明确关键词命中时直接分配，多重命中或无命中时调用一次模型，只允许从助手已启用且有成员的组中选择；模型失败、置信度低于 0.75 或返回无效组时使用助手默认组。设置页提供使用未保存草稿的路由预览。`/api/customer-service/configuration/chat-notifications` 按 `groupHooks` 和 `clearGroupIds` 保存各动态组的通知接收方，响应额外返回只读的 `deploymentEnabled`，供设置页提示服务器是否开放推送。群通道固定使用企业微信机器人。
 
 ## 实时连接
 
@@ -133,7 +133,7 @@ EMAIL 为建工单通知，payload 含 ticketId/conversationId，由网关根据
 | `Realtime:RabbitMq:RetryQueue` / `DeadQueue` | `ai.customer.service.realtime.retry` / `.dead` | 失败事件延迟重试队列和死信队列 |
 | `Realtime:RabbitMq:PrefetchCount` | 32 | 消费者每次预取的未确认事件数 |
 
-实时事件由业务数据库事务写入 `cs_realtime_outbox`，只含变化类型及可选助手/会话范围，不包含消息正文；Relay 等待 RabbitMQ publisher confirm 后再标记完成。SQLite、MySQL 和 Kingbase 部署分别执行 `data/sql/{sqlite,mysql,kingbase}/004_realtime_outbox.sql`。生产环境必须启用 RabbitMQ，否则 Outbox 会保留待投递事件且客户端不会收到实时刷新提示。RabbitMQ 消费只发送最小刷新提示，持久消息仍由已授权 HTTP API 读取。Redis 只负责 SignalR 多实例广播和短时连接索引，不作为业务事件或聊天数据来源。
+实时事件由业务数据库事务写入 `cs_realtime_outbox`，只含变化类型及可选助手/会话范围，不包含消息正文；Relay 等待 RabbitMQ publisher confirm 后再标记完成。对已有数据库部署分别执行 `data/sql/{sqlite,mysql,kingbase}/004_realtime_outbox.sql`；全新数据库使用包含 Outbox 的 `001_initial.sql`。生产环境必须启用 RabbitMQ，否则 Outbox 会保留待投递事件且客户端不会收到实时刷新提示。RabbitMQ 消费只发送最小刷新提示，持久消息仍由已授权 HTTP API 读取。Redis 只负责 SignalR 多实例广播和短时连接索引，不作为业务事件或聊天数据来源。
 
 客服 Hub 使用 `/hubs/agent`，访客 Hub 使用 `/hubs/visitor`。浏览器 WebSocket transport 会将 SignalR `access_token` 放入 Hub URL 查询参数；应用不记录该值，反向代理、网关和访问日志必须配置为排除或脱敏 `access_token`。不要对 Hub 请求启用记录完整查询字符串的 HTTP 日志。旧 `/api/customer-service/realtime/ws` 路由已移除。
 

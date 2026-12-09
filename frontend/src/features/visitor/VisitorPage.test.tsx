@@ -54,7 +54,6 @@ describe("offline handoff recovery", () => {
                 status: "handoff.offline_followup_required",
                 data: {
                     requestId: "handoff-offline",
-                    category: "VISITOR",
                     nextOpensAt: "2026-11-26T01:00:00Z",
                     timeZone: "Asia/Shanghai",
                     serviceHours: {
@@ -105,7 +104,6 @@ describe("offline handoff recovery", () => {
         expect(formBodies[1]).toEqual(formBodies[0]);
         expect(vi.mocked(post).mock.calls.find(([path]) => path.endsWith("/handoffs"))?.[1]).toMatchObject({
             requestId: "handoff-offline",
-            category: "VISITOR",
         });
         expect(sessionStorage.getItem(payloadKey)).toBeNull();
     });

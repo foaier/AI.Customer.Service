@@ -8,7 +8,7 @@
 
 `ChatService → IChatModel → AgentFrameworkChatModel → ChatClientAgent → FunctionInvokingChatClient → AgentResponseGuard → 官方 OpenAI provider → 模型端点`。
 
-- `AgentFrameworkChatModel`：使用 `ChatClientAgent.RunStreamingAsync` 执行客服，使用 `RunAsync` 执行主题分类；框架返回的文本映射为原 SSE 业务增量。
+- `AgentFrameworkChatModel`：使用 `ChatClientAgent.RunStreamingAsync` 执行客服，使用 `RunAsync` 执行客服组语义分类；框架返回的文本映射为原 SSE 业务增量。
 - `AgentProposalTools`：通过 `AIFunctionFactory.Create` 注册实际可执行函数；MAF 负责绑定参数、执行、生成工具结果并继续请求模型。
 - `AgentResponseGuard`：在每次模型响应进入工具执行前检查结束证据、工具名称、参数白名单、参数类型及数量。它装饰官方类型化客户端，不自行解析 HTTP/SSE。
 - `ModelContextPolicy`：官方 SDK 管线中的请求策略；每次生成和工具续轮显式传播助手、会话、轮次与 trace。
@@ -38,7 +38,7 @@
 - MAF 工具循环最多 4 次模型响应，不并行调用；每次运行最多 8 个工具调用，单次参数最多 4000 字符。
 - 不向模型回传工具执行异常明细，工具连续错误上限为 1；SDK 自动 HTTP 重试为 0，最终故障由业务可靠恢复链路处理。
 - 每次模型响应必须 stop 或 tool_calls；最终 Agent 必须 stop。缺失结束、长度截断、内容过滤及循环耗尽明确失败。
-- 正文累计最多 65535 字符；模型工具不得携带额外身份字段，分类只接受 category/confidence 白名单。
+- 正文累计最多 65535 字符；模型工具不得携带额外身份字段。客服组分类只接受 `groupId` 和 `confidence`，组必须属于当前助手的有效候选且置信度至少为 0.75，否则由应用层选择默认组。
 - 缺失端点或模型名时明确报依赖不可用；未配置密钥的兼容端点不发送 SDK 占位 Authorization。
 
 ## 验证依据

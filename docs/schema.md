@@ -16,7 +16,6 @@ Conversation owner 的匿名访问授权；原始凭据只在创建响应中返�
 | principal_id | 是 | 原会话的访客账号，仅用于归属校验。 |
 | revoked_at | 否 | 非空即撤销，不删除原会话和消息。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
-
 ## ai_conversation_external_identity
 
 Conversation owner 的不可覆盖第三方身份绑定；它不授予会话或客服权限。。Owner：CustomerService。
@@ -161,13 +160,13 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 
 ## cs_chat_notification_configuration
 
-企业微信消息推送的持久开关和业务群配置。。Owner：CustomerService。
+企业微信消息推送的持久开关和动态客服组接收人配置。。Owner：CustomerService。
 
 | 字段 | 必填 | 业务含义 |
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
-| chat_group | 是 | SALES、VISITOR、FINANCE、EMP 对应的官方企微机器人 Hook ID |
 | enabled | 是 | 控制即时群通知、旧提醒和邮件投递；默认关闭，且必须同时启用部署总开关。 |
+| group_hooks | 是 | 动态客服组标识对应的机器人凭据及独立接收方版本，清除接收人时保留版本标记。 |
 | public_base_url | 是 | 客服站点 HTTPS 根地址，通知链接不携带凭据 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
@@ -258,7 +257,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | agent_id | 否 | 真实认领客服账号。 |
 | assistant_config_id | 是 | 服务端配置的助手引用，不随模型输出变化。 |
 | auto_close_at | 否 | ACTIVE 接待中最近客服回复后五分钟的自动结单截止。 |
-| category | 是 | 申请时冻结的咨询主题。 |
 | claimed_at | 否 | 首次认领本地时间。 |
 | classification_source | 是 | MODEL 或明确的降级原因。 |
 | config_version | 是 | 申请时的路由配置版本。 |
@@ -295,6 +293,25 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | user_facing_reason | 是 | 有界可展示说明，不允许可执行 URL。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
+## cs_realtime_outbox
+
+与业务事务共同提交的实时变化通知，数据库仍是会话和消息的事实来源。。Owner：CustomerService。
+
+| 字段 | 必填 | 业务含义 |
+| --- | --- | --- |
+| id | 是 | owner 内唯一业务标识。 |
+| assistant_config_id | 否 | 服务端助手范围；全局变化为空。 |
+| attempts | 是 | 已领取并尝试发布的次数。 |
+| conversation_id | 否 | 受影响的会话；全局队列变化为空。 |
+| created_at | 是 | 事件首次随业务事务提交的本地时间。 |
+| due_at | 是 | 本次可靠发布允许开始的本地时间。 |
+| event_type | 是 | 变化类别，只包含可公开路由的业务类型，不保存消息正文。 |
+| last_failure | 否 | 最近一次发布错误类型，不保存异常正文或凭据。 |
+| lease_id | 否 | 当前发布租约标识，避免并发 Relay 重复领取同一行。 |
+| lease_until | 否 | 当前发布租约的失效时间。 |
+| published_at | 否 | RabbitMQ publisher confirm 成功时间；未发布时为空。 |
+| version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
+
 ## cs_reception_calendar
 
 组织级营业日历，只影响新等待周期，既有本地时间期限保持冻结。Owner：CustomerService。
@@ -318,8 +335,8 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | 字段 | 必填 | 业务含义 |
 | --- | --- | --- |
 | id | 是 | owner 内唯一业务标识。 |
-| groups | 是 | 四类本地接待组，账号只保存用户中心引用。 |
-| routes | 是 | 每个助手的四类主题到本地组的映射。 |
+| groups | 是 | 管理员动态维护的本地接待组，账号只保存用户中心引用。 |
+| routes | 是 | 每个助手可参与分配的组及默认接待组。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
 
 ## cs_reliable_task
@@ -350,25 +367,6 @@ Conversation owner 的单次满意度事实，人工结束不会创建调查。�
 | total_attempts | 是 | 包括历次人工恢复周期在内的累计领取次数，仅递增。 |
 | trace_id | 是 | 原始追踪标识，跨 Worker 保持。 |
 | version | 是 | 从一递增的乐观并发版本，幂等重放不得递增。 |
-
-## cs_realtime_outbox
-
-与业务事务共同提交的实时变化提示；RabbitMQ 发布确认前可安全重试，不保存聊天正文。Owner：CustomerService。
-
-| 字段 | 必填 | 业务含义 |
-| --- | --- | --- |
-| id | 是 | owner 内唯一事件标识，同时作为 RabbitMQ 消息幂等引用。 |
-| event_type | 是 | 受控变化类型，例如 conversation.changed 或 inbox.changed。 |
-| conversation_id | 否 | 受影响的会话范围；全局队列变化为空。 |
-| assistant_config_id | 否 | 受影响的助手范围；全局变化为空。 |
-| created_at | 是 | 事件登记本地时间。 |
-| due_at | 是 | 下次允许 Relay 尝试发布的本地时间。 |
-| lease_id | 否 | 当前 Relay 领取标识，确认时必须匹配。 |
-| lease_until | 否 | 当前领取租约的到期时间，进程崩溃后允许重领。 |
-| attempts | 是 | 累计发布尝试次数。 |
-| published_at | 否 | RabbitMQ publisher confirm 确认时间；空值表示仍需投递。 |
-| last_failure | 否 | 最近一次失败类型，不保存异常正文或凭据。 |
-| version | 是 | 从一递增的乐观并发版本。 |
 
 ## cs_waiting_workflow
 

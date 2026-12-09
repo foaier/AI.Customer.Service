@@ -64,7 +64,7 @@ const external = createServer(async (request, response) => {
                 choices: [
                     {
                         index: 0,
-                        message: { role: "assistant", content: '{"category":"OTHER","confidence":0.9}' },
+                        message: { role: "assistant", content: '{"groupId":"group_browser_support","confidence":0.9}' },
                         finish_reason: "stop",
                     },
                 ],
@@ -172,27 +172,28 @@ try {
         return json.data ?? json.returnObj;
     }
     const config = await api("/api/customer-service/configuration");
-    const groups = config.groups.map((group) => ({
-        ...group,
+    const groups = [{
+        id: "group_browser_support",
+        name: "浏览器测试客服组",
+        description: "处理浏览器测试咨询",
+        enabled: true,
+        matchMode: "ANY",
+        matchKeywords: ["账单"],
+        excludedKeywords: [],
+        aiInstructions: "处理浏览器测试咨询。",
         members: [{ accountId: "agent-a", displayName: "不可信页面名称" }],
-    }));
+    }];
     await api("/api/customer-service/configuration", "PUT", {
         version: config.version,
         groups,
-        routes: [
-            { assistantConfigId: "assistant-a", groups: Object.fromEntries(groups.map((g) => [g.category, g.id])) },
-        ],
+        routes: [{ assistantConfigId: "assistant-a", groupIds: groups.map((group) => group.id), defaultGroupId: groups[0].id }],
     });
     await api("/api/customer-service/configuration/chat-notifications", "PUT", {
         version: 0,
         enabled: false,
         publicBaseUrl: "https://support.example.com",
-        chatGroup: {
-            SALES: "sales-group-1",
-            VISITOR: "visitor-group-1",
-            FINANCE: "finance-group-1",
-            EMP: "employee-group-1",
-        },
+        groupHooks: {},
+        clearGroupIds: [],
     });
     const today = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Shanghai",
@@ -214,7 +215,10 @@ try {
         const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
         page.on("pageerror", (error) => errors.push(error.message));
         page.on("response", (response) => {
-            if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+            if (response.status() >= 400) {
+                const url = new URL(response.url());
+                errors.push(`${account} ${response.request().method()} ${response.status()} ${url.pathname}`);
+            }
         });
         await page.route("**/api/auth/config", (route) =>
             route.fulfill({ json: { authority: "https://login.invalid", clientId: "test", scope: "openid" } }),
@@ -285,14 +289,13 @@ try {
     checks.push("首条咨询前直接申请、邮件跟进工单创建并显示在客服队列");
     await visitor.screenshot({ path: path.join(artifacts, "visitor.png"), fullPage: true });
     await agent.screenshot({ path: path.join(artifacts, "agent.png"), fullPage: true });
-    const routing = await pageFor("agent-a");
-    await routing.goto(base + "/customer-service/routing.html?assistantConfigId=assistant-a");
-    await routing.locator("#reload").click();
-    await routing.locator("#groups input").first().waitFor();
-    await routing.locator("#calendar-load").click();
-    await routing.getByText("已读取工作时间，版本 1", { exact: true }).waitFor();
-    await routing.screenshot({ path: path.join(artifacts, "routing.png"), fullPage: true });
-    checks.push("分组与用户中心候选、持久营业日历页面读取");
+    const legacyRoutingResponse = await fetch(base + "/customer-service/routing.html?assistantConfigId=assistant-a");
+    assert.equal(legacyRoutingResponse.status, 200);
+    const legacyRoutingPage = await legacyRoutingResponse.text();
+    assert.ok(legacyRoutingPage.includes('new URL("/b/settings", location.origin)'));
+    assert.ok(legacyRoutingPage.includes("target.search = location.search"));
+    assert.ok(!legacyRoutingPage.includes("四类"));
+    checks.push("旧静态路由地址跳转到动态设置页并保留助手参数");
 
     const dashboard = await pageFor("agent-a");
     await dashboard.goto(base + "/quartz");

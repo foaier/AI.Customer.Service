@@ -43,18 +43,30 @@ try {
         lastVisitorSeq: 1,
         readSeq: 1 - index,
     }));
-    const groups = ["EXHIBITOR", "VISITOR", "FINANCE", "OTHER"].map((category) => ({
-        id: category,
-        category,
-        name: category === "FINANCE" ? "财务组" : category,
-        members: [],
-    }));
+    const groups = [{
+        id: "group_support",
+        name: "综合客服组",
+        description: "处理综合咨询",
+        enabled: true,
+        matchMode: "ANY",
+        matchKeywords: ["咨询"],
+        excludedKeywords: [],
+        aiInstructions: "处理综合咨询。",
+        members: [{ accountId: "agent-a", displayName: "浏览器客服" }],
+    }];
     let chat = {
         version: 0,
         enabled: false,
         deploymentEnabled: true,
         publicBaseUrl: "",
-        chatGroup: {},
+        groups: groups.map((group) => ({
+            id: group.id,
+            name: group.name,
+            enabled: group.enabled,
+            hookConfigured: false,
+            maskedHook: null,
+            hookVersion: 0,
+        })),
     };
     let configMissing = false;
     let conflict = false;
@@ -147,7 +159,7 @@ try {
                 } else if (route.request().method() === "PUT") {
                     puts++;
                     const body = route.request().postDataJSON();
-                    assert.deepEqual(Object.keys(body).sort(), ["chatGroup", "enabled", "publicBaseUrl", "version"]);
+                    assert.deepEqual(Object.keys(body).sort(), ["clearGroupIds", "enabled", "groupHooks", "publicBaseUrl", "version"]);
                     if (conflict) {
                         status = 409;
                         data = { message: "群通知配置版本已变化，请重新加载" };
@@ -155,6 +167,14 @@ try {
                         chat = {
                             ...chat,
                             ...body,
+                            groups: chat.groups.map((group) => {
+                                if (body.clearGroupIds.includes(group.id))
+                                    return { ...group, hookConfigured: false, maskedHook: null, hookVersion: group.hookVersion + 1 };
+                                const hook = body.groupHooks[group.id];
+                                return hook
+                                    ? { ...group, hookConfigured: true, maskedHook: "••••-123", hookVersion: group.hookVersion + 1 }
+                                    : group;
+                            }),
                             version: chat.version + 1,
                         };
                         data = chat;
@@ -262,54 +282,49 @@ try {
 
     await page.getByRole("link", { name: "分组与营业时间" }).click();
     const form = page.locator(".chat-notification-section");
-    await expect(form.getByRole("button", { name: "保存群通知" })).toBeDisabled();
-    for (const [label, value] of [
-        ["展商客服", "sales-hook-123"],
-        ["观众客服", "visitor-hook-123"],
-        ["财务客服", "finance-hook-123"],
-        ["其他客服", "other-hook-123"],
-    ]) {
-        await form.getByLabel(label, { exact: true }).fill(value);
-    }
-    await form.getByRole("button", { name: "保存群通知" }).click();
-    await expect(form.getByRole("status")).toHaveText("群通知配置已保存。");
+    await expect(form.getByRole("button", { name: "保存通知配置" })).toBeDisabled();
+    await form.getByLabel("群机器人 Hook ID", { exact: true }).fill("support-hook-123");
+    await form.getByRole("button", { name: "保存通知配置" }).click();
+    await expect(form.getByRole("status")).toHaveText("客服组通知配置已保存。");
     assert.equal(puts, 1);
-    await expect(form.getByRole("button", { name: "保存群通知" })).toBeDisabled();
+    await expect(form.getByRole("button", { name: "保存通知配置" })).toBeDisabled();
     const reloadResponse = page.waitForResponse(
         (response) => response.url().includes("chat-notifications") && response.request().method() === "GET",
     );
     await form.getByRole("button", { name: "重新读取" }).click();
     await reloadResponse;
     await expect(form.getByRole("button", { name: "重新读取" })).toBeEnabled();
-    await expect(form.getByLabel("财务客服", { exact: true })).toHaveValue("finance-hook-123");
+    await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveValue("");
+    await expect(form.locator(".chat-group-notification__heading")).toContainText("综合客服组");
+    await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveAttribute("placeholder", /已配置 ••••-123/);
     await expect(form.getByLabel("启用消息推送", { exact: true })).not.toBeChecked();
-    assert.ok(await page.locator(".group-route select").first().evaluate((element) => element.getBoundingClientRect().width) > 180, "接待组选择框应有充足的点击宽度");
+    assert.ok(await page.locator(".assistant-group-routing select").first().evaluate((element) => element.getBoundingClientRect().width) > 180, "接待组选择框应有充足的点击宽度");
     await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-settings.png", fullPage: true });
     await expect(form.getByRole("combobox", { name: "通知通道" })).toHaveCount(0);
     await expect(form.getByLabel(/API Token/)).toHaveCount(0);
     await form.getByLabel("启用消息推送", { exact: true }).check();
     await form.getByLabel("客服站点地址", { exact: true }).fill("https://support.example.com");
-    await form.getByRole("button", { name: "保存群通知" }).click();
-    await expect(form.getByRole("button", { name: "保存群通知" })).toBeDisabled();
+    await form.getByRole("button", { name: "保存通知配置" }).click();
+    await expect(form.getByRole("button", { name: "保存通知配置" })).toBeDisabled();
     assert.equal(chat.enabled, true);
     await form.getByLabel("启用消息推送", { exact: true }).uncheck();
-    await form.getByRole("button", { name: "保存群通知" }).click();
-    await expect(form.getByRole("button", { name: "保存群通知" })).toBeDisabled();
+    await form.getByRole("button", { name: "保存通知配置" }).click();
+    await expect(form.getByRole("button", { name: "保存通知配置" })).toBeDisabled();
     assert.equal(chat.enabled, false);
     chat.deploymentEnabled = false;
     await form.getByRole("button", { name: "重新读取" }).click();
-    await expect(form.getByText("服务器尚未启用消息推送。可以保存配置，启用后才会发送。")).toBeVisible();
+    await expect(form.getByText("服务器尚未启用外发推送，当前只能保存配置。")).toBeVisible();
     conflict = true;
-    await form.getByLabel("财务客服", { exact: true }).fill("finance-hook-new");
-    await form.getByRole("button", { name: "保存群通知" }).click();
+    await form.getByLabel("群机器人 Hook ID", { exact: true }).fill("support-hook-new");
+    await form.getByRole("button", { name: "保存通知配置" }).click();
     await expect(form.getByRole("alert")).toContainText("版本已变化");
-    await expect(form.getByLabel("财务客服", { exact: true })).toHaveValue("finance-hook-new");
+    await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveValue("support-hook-new");
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     configMissing = true;
     await form.getByRole("button", { name: "重新读取" }).click();
     await expect(form.getByRole("alert")).toContainText("暂时不能保存");
-    await expect(form.getByLabel("财务客服", { exact: true })).toBeDisabled();
+    await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveCount(0);
     console.log("PASS 群配置保存/重读、无变化禁用、冲突保留草稿、404 禁用、移动端布局");
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("link", { name: "邮件跟进" }).click();

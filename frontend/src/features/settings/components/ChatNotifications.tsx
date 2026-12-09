@@ -1,49 +1,60 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
-import { BellRing, RefreshCw, Save } from "lucide-react";
-import { ApiError, put, request } from "@/shared/api/client";
+import { BellRing, RefreshCw, Save, Send } from "lucide-react";
+import { ApiError, post, put, request } from "@/shared/api/client";
 
+type ConfigGroup = {
+    id: string;
+    name: string;
+    enabled: boolean;
+    hookConfigured: boolean;
+    maskedHook: string | null;
+    hookVersion: number;
+};
+type Delivery = {
+    eventKey: string;
+    groupId: string;
+    groupName: string;
+    state: string;
+    attempts: number;
+    lastError: string | null;
+    createdAt: string;
+    manualRetryCount: number;
+};
 type ChatConfiguration = {
     version: number;
     enabled: boolean;
     deploymentEnabled: boolean;
     publicBaseUrl: string;
-    chatGroup: Record<string, string>;
+    groups: ConfigGroup[];
 };
-const groups = [
-    { key: "SALES", legacy: "EXHIBITOR", label: "展商客服" },
-    { key: "VISITOR", legacy: "VISITOR", label: "观众客服" },
-    { key: "FINANCE", legacy: "MEDIA", label: "财务客服" },
-    { key: "EMP", legacy: "OTHER", label: "其他客服" },
-];
-function readGroups(value: ChatConfiguration) {
-    return Object.fromEntries(
-        groups.map(({ key, legacy }) => [key, value.chatGroup[key] || value.chatGroup[legacy] || ""]),
-    );
-}
 
 export default function ChatNotifications() {
     const path = `/customer-service/configuration/chat-notifications`;
     const [saved, setSaved] = useState<ChatConfiguration | null>(null);
     const [draft, setDraft] = useState<Record<string, string>>({});
+    const [dirtyHooks, setDirtyHooks] = useState<string[]>([]);
     const [enabled, setEnabled] = useState(false);
     const [publicBaseUrl, setPublicBaseUrl] = useState("");
-    function accept(value: ChatConfiguration) {
-        setSaved(value);
-        setDraft(readGroups(value));
-        setEnabled(value.enabled);
-        setPublicBaseUrl(value.publicBaseUrl || "");
-    }
+    const [deliveries, setDeliveries] = useState<Record<string, Delivery[]>>({});
+    const [deliveryGroup, setDeliveryGroup] = useState("");
     const [revision, setRevision] = useState(0);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
+
+    function accept(value: ChatConfiguration) {
+        setSaved(value);
+        setDraft(Object.fromEntries(value.groups.map((group) => [group.id, ""])));
+        setDirtyHooks([]);
+        setEnabled(value.enabled);
+        setPublicBaseUrl(value.publicBaseUrl || "");
+    }
+
     useEffect(() => {
         const controller = new AbortController();
         setLoading(true);
         setSaved(null);
-        setNotice("");
         request<ChatConfiguration>(path, { signal: controller.signal })
             .then((value) => {
                 if (controller.signal.aborted) return;
@@ -54,10 +65,10 @@ export default function ChatNotifications() {
                 if (controller.signal.aborted) return;
                 setError(
                     reason instanceof ApiError && reason.status === 404
-                        ? "群通知配置接口尚未启用，暂时不能保存。"
+                        ? "分组通知配置接口尚未启用，暂时不能保存。"
                         : reason instanceof Error
                           ? reason.message
-                          : "群通知配置读取失败",
+                          : "分组通知配置读取失败",
                 );
             })
             .finally(() => {
@@ -65,32 +76,82 @@ export default function ChatNotifications() {
             });
         return () => controller.abort();
     }, [path, revision]);
+
     const changed =
         saved &&
-        (groups.some(({ key }) => (draft[key] || "").trim() !== readGroups(saved)[key]) ||
-            enabled !== saved.enabled ||
-            publicBaseUrl.trim() !== (saved.publicBaseUrl || ""));
-    const save = async (event: FormEvent) => {
+        (dirtyHooks.length > 0 || enabled !== saved.enabled || publicBaseUrl.trim() !== (saved.publicBaseUrl || ""));
+
+    const save = async (event: React.FormEvent) => {
         event.preventDefault();
         if (!saved || !changed || saving) return;
         setSaving(true);
         setError("");
         setNotice("");
         try {
+            const groupHooks = Object.fromEntries(
+                dirtyHooks.filter((id) => (draft[id] || "").trim().length > 0).map((id) => [id, draft[id].trim()]),
+            );
+            const clearGroupIds = dirtyHooks.filter(
+                (id) =>
+                    !(draft[id] || "").trim() && saved.groups.some((group) => group.id === id && group.hookConfigured),
+            );
             const value = await put<ChatConfiguration>(path, {
                 version: saved.version,
                 enabled,
                 publicBaseUrl: publicBaseUrl.trim(),
-                chatGroup: Object.fromEntries(groups.map(({ key }) => [key, (draft[key] || "").trim()])),
+                groupHooks,
+                clearGroupIds,
             });
             accept(value);
-            setNotice("群通知配置已保存。");
+            setNotice("客服组通知配置已保存。");
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "群通知保存失败");
         } finally {
             setSaving(false);
         }
     };
+
+    const loadDeliveries = async (groupId: string) => {
+        setDeliveryGroup(groupId);
+        setError("");
+        try {
+            const result = await request<{ deliveries: Delivery[] }>(
+                `${path}/deliveries?groupId=${encodeURIComponent(groupId)}`,
+            );
+            setDeliveries((current) => ({ ...current, [groupId]: result.deliveries }));
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "通知投递记录读取失败");
+        }
+    };
+
+    const testGroup = async (group: ConfigGroup) => {
+        setSaving(true);
+        setError("");
+        setNotice("");
+        try {
+            await post(`${path}/${encodeURIComponent(group.id)}/test`, {});
+            setNotice(`已向“${group.name}”发送测试通知。`);
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "测试通知发送失败");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const retry = async (delivery: Delivery) => {
+        setSaving(true);
+        setError("");
+        try {
+            await post(`${path}/retry`, { groupId: delivery.groupId, eventKey: delivery.eventKey });
+            await loadDeliveries(delivery.groupId);
+            setNotice("通知已加入重试队列。");
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "通知重试失败");
+        } finally {
+            setSaving(false);
+        }
+    };
+
     return (
         <form className="settings-section chat-notification-section" onSubmit={save}>
             <div className="settings-section-heading">
@@ -98,8 +159,8 @@ export default function ChatNotifications() {
                     <BellRing size={18} />
                 </span>
                 <div>
-                    <h2>企业微信群通知</h2>
-                    <span>新转人工申请即时通知对应群，可共用同一个群</span>
+                    <h2>客服组通知</h2>
+                    <span>申请分配到哪个组，就推送到该组配置的企业微信群</span>
                 </div>
             </div>
             <fieldset disabled={loading || saving || !saved} className="chat-notification-options">
@@ -107,12 +168,10 @@ export default function ChatNotifications() {
                     <span>启用消息推送</span>
                     <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
                 </label>
-                <p className="settings-footnote">
-                    默认关闭。关闭后不生成新的企微通知，已有群通知和邮件任务暂停，重新启用后继续。
-                </p>
+                <p className="settings-footnote">关闭后暂停新通知和待发通知；重新启用后继续投递。</p>
                 {saved && !saved.deploymentEnabled && (
                     <p className="settings-footnote" role="status">
-                        服务器尚未启用消息推送。可以保存配置，启用后才会发送。
+                        服务器尚未启用外发推送，当前只能保存配置。
                     </p>
                 )}
                 <label className="chat-notification-field">
@@ -127,21 +186,97 @@ export default function ChatNotifications() {
                     />
                 </label>
             </fieldset>
-            <p className="settings-footnote">填写企业微信群机器人 Webhook 中 key= 后的 Hook ID，无需填写完整地址。</p>
-            {groups.map(({ key, label }) => (
-                <label className="chat-notification-field" key={key}>
-                    <span>{label}</span>
-                    <input
-                        value={draft[key] || ""}
-                        onChange={(event) => setDraft((value) => ({ ...value, [key]: event.target.value }))}
-                        disabled={loading || saving || !saved}
-                        required={enabled}
-                        pattern={"[A-Za-z0-9_\\-]{10,200}"}
-                        maxLength={200}
-                        autoComplete="off"
-                        placeholder="群机器人 Hook ID"
-                    />
-                </label>
+            <p className="settings-footnote">
+                每个客服组可以单独配置 Hook ID。留空保留现有接收人，点“移除”才会清除凭据。
+            </p>
+            {saved?.groups.map((group) => (
+                <section className="chat-group-notification" key={group.id}>
+                    <div className="chat-group-notification__heading">
+                        <div>
+                            <strong>{group.name}</strong>
+                            <small>{group.enabled ? "接单中" : "已停止接单"}</small>
+                        </div>
+                        <div className="chat-group-notification__actions">
+                            <button
+                                type="button"
+                                className="button button--quiet button--small"
+                                disabled={loading || saving || !group.enabled || !group.hookConfigured}
+                                onClick={() => void testGroup(group)}
+                            >
+                                <Send size={14} /> 测试推送
+                            </button>
+                            <button
+                                type="button"
+                                className="button button--quiet button--small"
+                                disabled={loading || saving}
+                                onClick={() => void loadDeliveries(group.id)}
+                            >
+                                通知记录
+                            </button>
+                        </div>
+                    </div>
+                    <label className="chat-notification-field">
+                        <span>群机器人 Hook ID</span>
+                        <input
+                            value={draft[group.id] || ""}
+                            onChange={(event) => {
+                                const value = event.target.value;
+                                setDraft((current) => ({ ...current, [group.id]: value }));
+                                setDirtyHooks((current) =>
+                                    current.includes(group.id) ? current : [...current, group.id],
+                                );
+                            }}
+                            disabled={loading || saving}
+                            pattern="[A-Za-z0-9_\\-]{10,200}"
+                            maxLength={200}
+                            autoComplete="new-password"
+                            placeholder={
+                                group.hookConfigured ? `已配置 ${group.maskedHook}；输入新值可替换` : "尚未配置"
+                            }
+                        />
+                    </label>
+                    {group.hookConfigured && (
+                        <button
+                            type="button"
+                            className="button button--quiet button--small"
+                            disabled={loading || saving}
+                            onClick={() => {
+                                setDraft((current) => ({ ...current, [group.id]: "" }));
+                                setDirtyHooks((current) =>
+                                    current.includes(group.id) ? current : [...current, group.id],
+                                );
+                            }}
+                        >
+                            移除此组的通知接收人
+                        </button>
+                    )}
+                    {deliveryGroup === group.id && deliveries[group.id] && (
+                        <div className="chat-delivery-list">
+                            {deliveries[group.id].length === 0 ? (
+                                <span className="settings-footnote">暂无通知记录。</span>
+                            ) : (
+                                deliveries[group.id].map((delivery) => (
+                                    <div className="chat-delivery-row" key={delivery.eventKey}>
+                                        <span>
+                                            {new Date(delivery.createdAt).toLocaleString()} · {delivery.state}
+                                            {delivery.lastError ? ` · ${delivery.lastError}` : ""}
+                                        </span>
+                                        {delivery.state === "DEAD" && (
+                                            <button
+                                                type="button"
+                                                className="button button--quiet button--small"
+                                                disabled={saving}
+                                                onClick={() => void retry(delivery)}
+                                            >
+                                                重试
+                                            </button>
+                                        )}
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    )}
+                </section>
             ))}
             {error && (
                 <p className="inline-error" role="alert">
@@ -163,12 +298,10 @@ export default function ChatNotifications() {
                         setRevision((value) => value + 1);
                     }}
                 >
-                    <RefreshCw size={15} />
-                    重新读取
+                    <RefreshCw size={15} /> 重新读取
                 </button>
                 <button type="submit" className="button button--primary" disabled={loading || saving || !changed}>
-                    <Save size={15} />
-                    保存群通知
+                    <Save size={15} /> 保存通知配置
                 </button>
             </div>
         </form>

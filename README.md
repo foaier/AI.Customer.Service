@@ -27,9 +27,9 @@ dotnet run --project src/AI.Customer.Service.Web
 - `/customer-service/debug.html`：选择助手后进入各业务页面。
 - `/customer-service/visitor.html?assistantConfigId=助手ID`：访客聊天。
 - `/customer-service/agent.html?assistantConfigId=助手ID`：客服工作台。
-- `/customer-service/routing.html?assistantConfigId=助手ID`：分组、路由、营业时间和聊天导出。
+- `/b/settings?assistantConfigId=助手ID`：动态客服组、助手路由、匹配规则、通知接收人和营业时间；旧 `/customer-service/routing.html` 地址会跳转到该设置页。
 
-页面复用统一 OIDC 登录；在登录平台登记 `/auth/callback.html` 和 `/auth/silent.html` 回调。管理员保存四类分组、成员和助手映射后，关联客服可直接手动接单；显示在线只用于在线展示及接收同事改派。
+页面复用统一 OIDC 登录；在登录平台登记 `/auth/callback.html` 和 `/auth/silent.html` 回调。管理员可动态维护客服组、匹配词、大模型说明、组成员和助手默认组；关联客服可直接手动接单，显示在线只用于在线展示及接收同事改派。
 
 ## 项目结构
 

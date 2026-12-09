@@ -39,7 +39,6 @@ type Survey = {
 };
 type DirectHandoffCard = {
     requestId: string;
-    category?: string;
     nextOpensAt?: string | null;
     timeZone?: string;
     serviceHours?: {
@@ -418,7 +417,6 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                 {
                     requestId: key,
                     email: pendingOffline?.email || contactEmail.trim(),
-                    category: pendingOffline?.category || directHandoffCard?.category,
                 },
             );
             if (pendingOffline) {

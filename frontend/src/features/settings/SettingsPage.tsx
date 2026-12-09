@@ -16,23 +16,17 @@ import { post, put, request } from "@/shared/api/client";
 import type { Assistant, Calendar, CalendarSlot, Group, Routing } from "@/shared/types/customer-service";
 import ChatNotifications from "@/features/settings/components/ChatNotifications";
 
-const categories = [
-    { id: "EXHIBITOR", label: "展商咨询", accent: "teal" },
-    { id: "VISITOR", label: "观众咨询", accent: "amber" },
-    { id: "FINANCE", label: "财务咨询", accent: "coral" },
-    { id: "OTHER", label: "其他咨询", accent: "green" },
-];
-
 export default function Settings({ assistant }: { assistant: Assistant }) {
     const assistantId = assistant.assistantConfigId || assistant.configId || assistant.id;
     const [routing, setRouting] = useState<Routing | null>(null);
     const [calendar, setCalendar] = useState<Calendar | null>(null);
-    const [routeDraft, setRouteDraft] = useState<Record<string, string>>({});
+    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+    const [defaultGroupId, setDefaultGroupId] = useState("");
     const [directoryGroups, setDirectoryGroups] = useState<{ id: string; name: string }[]>([]);
     const [directoryGroupId, setDirectoryGroupId] = useState("");
     const [directoryAccounts, setDirectoryAccounts] = useState<{ accountId: string; displayName: string }[]>([]);
     const [selectedAccount, setSelectedAccount] = useState("");
-    const [targetCategory, setTargetCategory] = useState("EXHIBITOR");
+    const [targetGroupId, setTargetGroupId] = useState("");
     const [directorySearch, setDirectorySearch] = useState("");
     const [overrideDate, setOverrideDate] = useState("");
     const [overrideOpen, setOverrideOpen] = useState(false);
@@ -50,14 +44,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                 request<Routing>(`/customer-service/configuration`),
                 request<Calendar>(`/customer-service/configuration/calendar`),
             ]);
-            setRouting({
-                ...routingState,
-                groups: routingState.groups.map((group) =>
-                    group.category === "FINANCE" && ["媒体组", "媒体客服"].includes(group.name)
-                        ? { ...group, name: "财务客服" }
-                        : group,
-                ),
-            });
+            setRouting(routingState);
             setCalendar({
                 ...calendarState,
                 workingDays: calendarState.workingDays?.length ? calendarState.workingDays : [1, 2, 3, 4, 5],
@@ -66,16 +53,17 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                     : [{ opens: calendarState.opens || "10:00", closes: calendarState.closes || "17:00" }],
             });
             const existing = routingState.routes.find((item) => item.assistantConfigId === assistantId);
-            setRouteDraft(
-                Object.fromEntries(
-                    categories.map((category) => [
-                        category.id,
-                        existing?.groups[category.id] ||
-                            routingState.groups.find((item) => item.category === category.id)?.id ||
-                            "",
-                    ]),
-                ),
+            const available = routingState.groups
+                .filter((group) => group.enabled && group.members.length > 0)
+                .map((group) => group.id);
+            const assigned = existing?.groupIds.filter((id) => available.includes(id)) ?? available;
+            setSelectedGroupIds(assigned);
+            setDefaultGroupId(
+                existing?.defaultGroupId && assigned.includes(existing.defaultGroupId)
+                    ? existing.defaultGroupId
+                    : assigned[0] || "",
             );
+            setTargetGroupId(routingState.groups[0]?.id || "");
             setError("");
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "配置读取失败");
@@ -139,11 +127,37 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
     const addMember = () => {
         if (!routing || !selectedAccount) return;
         const candidate = directoryAccounts.find((item) => item.accountId === selectedAccount);
-        const groupIndex = routing.groups.findIndex((item) => item.category === targetCategory);
+        const groupIndex = routing.groups.findIndex((item) => item.id === targetGroupId);
         if (!candidate || groupIndex < 0) return;
         const group = routing.groups[groupIndex];
         if (group.members.some((item) => item.accountId === candidate.accountId)) return;
         updateGroup(groupIndex, { members: [...group.members, candidate] });
+    };
+
+    const addGroup = () => {
+        if (!routing) return;
+        const id = `group_${crypto.randomUUID().replaceAll("-", "")}`;
+        const group: Group = {
+            id,
+            name: "新客服组",
+            description: "",
+            enabled: true,
+            matchMode: "ANY",
+            matchKeywords: [],
+            excludedKeywords: [],
+            aiInstructions: "",
+            members: [],
+        };
+        setRouting({ ...routing, groups: [...routing.groups, group] });
+        setTargetGroupId(id);
+    };
+
+    const toggleGroupRoute = (groupId: string, selected: boolean) => {
+        const next = selected
+            ? [...new Set([...selectedGroupIds, groupId])]
+            : selectedGroupIds.filter((id) => id !== groupId);
+        setSelectedGroupIds(next);
+        if (!next.includes(defaultGroupId)) setDefaultGroupId(next[0] || "");
     };
 
     const saveRouting = async (event: FormEvent) => {
@@ -152,10 +166,17 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
         setSaving(true);
         setError("");
         try {
-            const route: Routing["routes"][number] = { assistantConfigId: assistantId, groups: routeDraft };
-            const routes = routing.routes.some((item) => item.assistantConfigId === assistantId)
-                ? routing.routes.map((item) => (item.assistantConfigId === assistantId ? route : item))
-                : [...routing.routes, route];
+            const availableGroupIds = selectedGroupIds.filter((id) =>
+                routing.groups.some((group) => group.id === id && group.enabled && group.members.length > 0),
+            );
+            const routes = routing.routes.filter((item) => item.assistantConfigId !== assistantId);
+            if (availableGroupIds.length > 0) {
+                routes.push({
+                    assistantConfigId: assistantId,
+                    groupIds: availableGroupIds,
+                    defaultGroupId: availableGroupIds.includes(defaultGroupId) ? defaultGroupId : availableGroupIds[0],
+                });
+            }
             const result = await put<Routing>(`/customer-service/configuration`, {
                 version: routing.version,
                 groups: routing.groups,
@@ -242,17 +263,24 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
         setSaving(true);
         try {
             const result = await post<{
-                classification: { category: string; confidence: number; source: string };
-                groupId?: string;
+                groupId: string;
+                groupName: string;
+                confidence: number;
+                source: string;
+                usedDefaultGroup: boolean;
                 configVersion: number;
             }>(`/customer-service/configuration/preview`, {
                 assistantConfigId: assistantId,
                 context: previewText,
+                groups: routing?.groups,
+                route: {
+                    assistantConfigId: assistantId,
+                    groupIds: selectedGroupIds,
+                    defaultGroupId,
+                },
             });
-            const category = categories.find((item) => item.id === result.classification.category)?.label || "其他咨询";
-            const groupName = routing?.groups.find((item) => item.id === result.groupId)?.name || "未配置接待组";
             setPreviewResult(
-                `${category} · ${Math.round(result.classification.confidence * 100)}% 置信度 · ${groupName}`,
+                `${result.groupName} · ${result.source} · ${Math.round(result.confidence * 100)}% 置信度${result.usedDefaultGroup ? " · 使用默认组" : ""}`,
             );
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "路由预览失败");
@@ -267,7 +295,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                 <div>
                     <p className="eyebrow">SERVICE OPERATIONS / CONFIGURATION</p>
                     <h1>分组与营业时间</h1>
-                    <p className="page-subtitle">管理本组织接待组、助手分类路由和在线等待日历。</p>
+                    <p className="page-subtitle">动态维护客服组、关键词和 AI 分配规则，并设置在线等待日历。</p>
                 </div>
                 <button className="button button--quiet" type="button" onClick={() => void load()} disabled={loading}>
                     <RefreshCw size={15} className={loading ? "spin" : ""} />
@@ -309,74 +337,178 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                             </div>
                         </div>
                         <div className="group-grid">
-                            {routing.groups.map((group, index) => {
-                                const meta = categories.find((item) => item.id === group.category)!;
-                                return (
-                                    <div className="group-config-row" key={group.id}>
-                                        <div className={`group-category-dot group-category-dot--${meta.accent}`} />
-                                        <div className="group-config-main">
-                                            <div className="group-config-title">
-                                                <span>{meta.label}</span>
-                                                <input
-                                                    aria-label={`${meta.label}接待组名称`}
-                                                    value={group.name}
-                                                    maxLength={128}
-                                                    onChange={(event) =>
-                                                        updateGroup(index, { name: event.target.value })
-                                                    }
-                                                />
-                                            </div>
-                                            <div className="member-list">
-                                                {group.members.map((member) => (
-                                                    <span className="member-chip" key={member.accountId}>
-                                                        <span className="member-avatar">
-                                                            {member.displayName.slice(0, 1)}
-                                                        </span>
-                                                        {member.displayName}
-                                                        <small>{member.accountId}</small>
-                                                        <button
-                                                            type="button"
-                                                            title="移除成员"
-                                                            aria-label={`移除 ${member.displayName}`}
-                                                            onClick={() =>
-                                                                updateGroup(index, {
-                                                                    members: group.members.filter(
-                                                                        (item) => item.accountId !== member.accountId,
-                                                                    ),
-                                                                })
-                                                            }
-                                                        >
-                                                            <Trash2 size={13} />
-                                                        </button>
-                                                    </span>
-                                                ))}
-                                                {group.members.length === 0 && (
-                                                    <span className="empty-members">尚未关联客服账号</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <div className="group-route">
-                                            <label htmlFor={`route-${group.category}`}>接待组</label>
-                                            <select
-                                                id={`route-${group.category}`}
-                                                value={routeDraft[group.category] || ""}
+                            {routing.groups.map((group, index) => (
+                                <article
+                                    className={`dynamic-group-card${group.enabled ? "" : " dynamic-group-card--archived"}`}
+                                    key={group.id}
+                                >
+                                    <div className="dynamic-group-heading">
+                                        <label className="dynamic-group-route">
+                                            <input
+                                                type="checkbox"
+                                                checked={selectedGroupIds.includes(group.id)}
+                                                disabled={!group.enabled || group.members.length === 0}
+                                                onChange={(event) => toggleGroupRoute(group.id, event.target.checked)}
+                                            />
+                                            此助手可分配给该组
+                                        </label>
+                                        <label className="dynamic-group-status">
+                                            <input
+                                                type="checkbox"
+                                                checked={group.enabled}
+                                                onChange={(event) => {
+                                                    updateGroup(index, { enabled: event.target.checked });
+                                                    if (!event.target.checked) toggleGroupRoute(group.id, false);
+                                                }}
+                                            />
+                                            {group.enabled ? "接单中" : "已停止接单"}
+                                        </label>
+                                    </div>
+                                    <div className="dynamic-group-fields">
+                                        <label>
+                                            分组名称
+                                            <input
+                                                value={group.name}
+                                                maxLength={128}
+                                                onChange={(event) => updateGroup(index, { name: event.target.value })}
+                                            />
+                                        </label>
+                                        <label>
+                                            职责说明
+                                            <input
+                                                value={group.description}
+                                                maxLength={500}
                                                 onChange={(event) =>
-                                                    setRouteDraft((current) => ({
-                                                        ...current,
-                                                        [group.category]: event.target.value,
-                                                    }))
+                                                    updateGroup(index, { description: event.target.value })
+                                                }
+                                                placeholder="说明这个组负责处理什么问题"
+                                            />
+                                        </label>
+                                        <label>
+                                            关键词匹配方式
+                                            <select
+                                                value={group.matchMode}
+                                                onChange={(event) =>
+                                                    updateGroup(index, {
+                                                        matchMode: event.target.value as Group["matchMode"],
+                                                    })
                                                 }
                                             >
-                                                {routing.groups.map((option) => (
-                                                    <option key={option.id} value={option.id}>
-                                                        {option.name}
-                                                    </option>
-                                                ))}
+                                                <option value="ANY">命中任意关键词</option>
+                                                <option value="ALL">命中全部关键词</option>
                                             </select>
+                                        </label>
+                                        <label>
+                                            匹配词（每行一个）
+                                            <textarea
+                                                rows={3}
+                                                maxLength={6500}
+                                                value={group.matchKeywords.join("\n")}
+                                                onChange={(event) =>
+                                                    updateGroup(index, {
+                                                        matchKeywords: event.target.value
+                                                            .split(/\r?\n/)
+                                                            .map((item) => item.trim())
+                                                            .filter(Boolean),
+                                                    })
+                                                }
+                                                placeholder="例如：发票\n开票\n账单"
+                                            />
+                                        </label>
+                                        <label>
+                                            排除词（每行一个）
+                                            <textarea
+                                                rows={3}
+                                                maxLength={6500}
+                                                value={group.excludedKeywords.join("\n")}
+                                                onChange={(event) =>
+                                                    updateGroup(index, {
+                                                        excludedKeywords: event.target.value
+                                                            .split(/\r?\n/)
+                                                            .map((item) => item.trim())
+                                                            .filter(Boolean),
+                                                    })
+                                                }
+                                                placeholder="例如：招聘"
+                                            />
+                                        </label>
+                                        <label className="dynamic-group-ai-instructions">
+                                            大模型识别说明
+                                            <textarea
+                                                rows={4}
+                                                maxLength={4000}
+                                                value={group.aiInstructions}
+                                                onChange={(event) =>
+                                                    updateGroup(index, { aiInstructions: event.target.value })
+                                                }
+                                                placeholder="描述该组处理范围、边界和典型问题；模型只能从当前助手可用组中选择。"
+                                            />
+                                        </label>
+                                    </div>
+                                    <div className="dynamic-group-members">
+                                        <strong>客服成员 · {group.members.length}</strong>
+                                        <div className="member-list">
+                                            {group.members.map((member) => (
+                                                <span className="member-chip" key={member.accountId}>
+                                                    <span className="member-avatar">
+                                                        {member.displayName.slice(0, 1)}
+                                                    </span>
+                                                    {member.displayName}
+                                                    <small>{member.accountId}</small>
+                                                    <button
+                                                        type="button"
+                                                        title="移除成员"
+                                                        aria-label={`移除 ${member.displayName}`}
+                                                        onClick={() =>
+                                                            updateGroup(index, {
+                                                                members: group.members.filter(
+                                                                    (item) => item.accountId !== member.accountId,
+                                                                ),
+                                                            })
+                                                        }
+                                                    >
+                                                        <Trash2 size={13} />
+                                                    </button>
+                                                </span>
+                                            ))}
+                                            {group.members.length === 0 && (
+                                                <span className="empty-members">尚未关联客服账号</span>
+                                            )}
                                         </div>
                                     </div>
-                                );
-                            })}
+                                </article>
+                            ))}
+                            <button className="button button--quiet button--small" type="button" onClick={addGroup}>
+                                <Plus size={14} />
+                                新增客服组
+                            </button>
+                        </div>
+                        <div className="assistant-group-routing">
+                            <strong>{assistant.name} · 可用客服组</strong>
+                            <label>
+                                分类失败或置信度不足时的默认组
+                                <select
+                                    value={defaultGroupId}
+                                    onChange={(event) => setDefaultGroupId(event.target.value)}
+                                >
+                                    <option value="">请选择默认组</option>
+                                    {routing.groups
+                                        .filter(
+                                            (group) =>
+                                                selectedGroupIds.includes(group.id) &&
+                                                group.enabled &&
+                                                group.members.length > 0,
+                                        )
+                                        .map((group) => (
+                                            <option key={group.id} value={group.id}>
+                                                {group.name}
+                                            </option>
+                                        ))}
+                                </select>
+                            </label>
+                            <span className="settings-footnote">
+                                先选择客服组并关联至少一名成员，才能加入此助手的路由。
+                            </span>
                         </div>
                         <div className="directory-adder">
                             <div className="directory-adder-title">
@@ -387,13 +519,14 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                             </div>
                             <div className="directory-controls">
                                 <select
-                                    aria-label="目标业务组"
-                                    value={targetCategory}
-                                    onChange={(event) => setTargetCategory(event.target.value)}
+                                    aria-label="目标客服组"
+                                    value={targetGroupId}
+                                    onChange={(event) => setTargetGroupId(event.target.value)}
                                 >
-                                    {categories.map((item) => (
-                                        <option key={item.id} value={item.id}>
-                                            {item.label}
+                                    {routing.groups.map((item) => (
+                                        <option key={item.id} value={item.id} disabled={!item.enabled}>
+                                            {item.name}
+                                            {item.enabled ? "" : "（已停止接单）"}
                                         </option>
                                     ))}
                                 </select>
@@ -472,7 +605,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                         </div>
                     </form>
 
-                    <ChatNotifications key={assistantId} />
+                    <ChatNotifications key={`${assistantId}-${routing.version}`} />
 
                     <section className="settings-section route-preview-section">
                         <div className="settings-section-heading">
@@ -480,8 +613,8 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                                 <CircleAlert size={17} />
                             </span>
                             <div>
-                                <h2>分类路由预览</h2>
-                                <span>仅显示建议目标，不创建人工申请</span>
+                                <h2>分组识别测试</h2>
+                                <span>使用当前页面规则，不创建人工申请或发送通知</span>
                             </div>
                         </div>
                         <label htmlFor="preview-context">输入一段模拟咨询</label>
@@ -491,7 +624,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                             maxLength={16000}
                             value={previewText}
                             onChange={(event) => setPreviewText(event.target.value)}
-                            placeholder="例如：展位搭建时间可以延长吗？"
+                            placeholder="例如：发票抬头填错了，应该如何修改？"
                         />
                         <button
                             className="button button--quiet"
@@ -500,7 +633,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                             onClick={() => void preview()}
                         >
                             <Search size={15} />
-                            预览接待类别
+                            测试分组分配
                         </button>
                         {previewResult && (
                             <div className="preview-result">

@@ -56,14 +56,20 @@ export type Proposal = {
 
 export type Group = {
     id: string;
-    category: string;
     name: string;
+    description: string;
+    enabled: boolean;
+    matchMode: "ANY" | "ALL";
+    matchKeywords: string[];
+    excludedKeywords: string[];
+    aiInstructions: string;
     members: { accountId: string; displayName: string }[];
 };
 
 export type Route = {
     assistantConfigId: string;
-    groups: Record<string, string>;
+    groupIds: string[];
+    defaultGroupId: string;
 };
 
 export type Routing = { version: number; groups: Group[]; routes: Route[] };
