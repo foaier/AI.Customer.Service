@@ -17,10 +17,12 @@ public sealed class HandoffNotificationService(IConfigurationRepository configur
         if (!notification.Enabled || episode.Status != EpisodeStatus.REQUESTED) return;
         var settings = await configuration.ChatNotificationAsync(ct);
         if (settings?.Enabled != true) return;
+        var routing = await configuration.RoutingAsync(ct);
+        var group = routing?.Groups.SingleOrDefault(item => item.Id == episode.GroupId);
+        if (group is null || !settings.GroupHooks.TryGetValue(episode.GroupId, out var hook) || hook.HookId is null) return;
         var history = await conversations.TurnsAsync(episode.Scope, 12, ct);
         var waiting = await reception.WaitingAsync(episode.Scope, episode.Id, ct);
-        var category = ChatNotificationConfiguration.GroupKey(episode.Category);
-        var snapshot = new HandoffNotificationSnapshot("WECOM_ROBOT", category,
+        var snapshot = new HandoffNotificationSnapshot("WECOM_ROBOT", group.Id, group.Name, hook.Version,
             settings.PublicBaseUrl, episode.RequestedAt,
             assistants.Require(episode.AssistantConfigId).Language,
             history.LastOrDefault()?.UserContent, history.LastOrDefault(x => x.Status == "SUCCEEDED")?.AssistantContent, waiting?.Email);

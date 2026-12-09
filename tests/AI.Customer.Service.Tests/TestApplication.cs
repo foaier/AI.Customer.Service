@@ -219,24 +219,22 @@ public sealed class TestApplication : WebApplicationFactory<Program>
         });
 
     /// <summary>
-    /// 保存四类本地组并关联两个正式账号替身，未上线仍具备手动接单资格。
+    /// 保存动态测试客服组并关联两个正式账号替身，未上线仍具备手动接单资格。
     /// </summary>
     public async Task ConfigureAsync()
     {
         using var manager = Client("agent-a");
         var current = await GetAsync(manager, "/api/customer-service/configuration");
-        var groups = current.GetProperty("groups").EnumerateArray().Select(x => new
+        var members = new List<Member> { new("agent-a", "客户端名不授予权限"), new("agent-b", "客服乙") };
+        var groups = new List<ReceptionGroup>
         {
-            id = x.GetProperty("id").GetString(),
-            category = x.GetProperty("category").GetString(),
-            name = x.GetProperty("name").GetString(),
-            members = new[] { new { accountId = "agent-a", displayName = "客户端名不授予权限" }, new { accountId = "agent-b", displayName = "客服乙" } }
-        }).ToArray();
+            new("group_test_support", "测试客服组", "处理测试客服和账单会话", true, "ANY", ["账单"], [], "处理测试客服和账单问题。", members)
+        };
         await SendAsync(manager, HttpMethod.Put, "/api/customer-service/configuration", new
         {
             version = current.GetProperty("version").GetInt64(),
             groups,
-            routes = new[] { new { assistantConfigId = "assistant-a", groups = groups.ToDictionary(g => g.category!, g => g.id) } }
+            routes = new[] { new { assistantConfigId = "assistant-a", groupIds = new[] { "group_test_support" }, defaultGroupId = "group_test_support" } }
         });
     }
 
@@ -394,7 +392,7 @@ public sealed class TestDirectory : IAccountDirectory
 public sealed class TestModel : IChatModel
 {
     /// <summary>
-    /// 记录语义分类调用次数，验证邮箱卡提交时复用卡片分类。
+    /// 记录语义分类调用次数，验证明确关键词优先和低置信默认组降级。
     /// </summary>
     public int ClassificationCalls { get; private set; }
     /// <summary>
@@ -426,12 +424,12 @@ public sealed class TestModel : IChatModel
         }
     }
     /// <summary>
-    /// 固定返回 OTHER 和 TEST_FALLBACK 分类，用于确定性的业务回归。
+    /// 固定返回低置信无目标组候选，用于确定性验证默认组降级。
     /// </summary>
-    public Task<Classification> ClassifyAsync(Scope scope, string context, CancellationToken ct)
+    public Task<Classification> ClassifyAsync(Scope scope, string context, IReadOnlyList<ReceptionGroup> groups, CancellationToken ct)
     {
         ClassificationCalls++;
-        return Task.FromResult(new Classification(Category.OTHER, 0, "TEST_FALLBACK"));
+        return Task.FromResult(new Classification(null, 0, "TEST_FALLBACK"));
     }
 }
 
@@ -452,7 +450,7 @@ public sealed class TestNotification : INotificationPort
     /// <summary>
     /// 测试真实仓储的持久开关过滤。
     /// </summary>
-    public bool UseConfiguredChatGroups { get; set; }
+    public bool UsePersistedNotificationConfiguration { get; set; }
     /// <summary>
     /// 模拟供应商明确的可重试或永久失败。
     /// </summary>

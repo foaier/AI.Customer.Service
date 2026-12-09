@@ -23,7 +23,7 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
     /// <summary>
     /// 启用按组织持久通知配置筛选任务，未启用组织不领取邮件和群通知任务。
     /// </summary>
-    public bool UseConfiguredChatGroups => Enabled;
+    public bool UsePersistedNotificationConfiguration => Enabled;
 
     /// <summary>
     /// 根据邮件网关地址和审计转发配置返回可投递的 EMAIL、EMAIL_REPLY 及 EVENT 类型。
@@ -72,14 +72,40 @@ public sealed class NotificationHttpAdapter(HttpClient http, IOptions<Notificati
         {
             var episode = await reception.EpisodeAsync(task.Scope, task.EpisodeId, ct)
                 ?? throw new NotificationDeliveryException("EPISODE_MISSING", false);
-            var category = ChatNotificationConfiguration.GroupKey(episode.Category);
-            snapshot = new("WECOM_ROBOT", category, settings.PublicBaseUrl, episode.RequestedAt, null, null, null);
+            var routing = await configuration.RoutingAsync(ct);
+            var group = routing?.Groups.SingleOrDefault(item => item.Id == episode.GroupId)
+                ?? throw new NotificationDeliveryException("GROUP_MISSING", false);
+            var hook = settings.GroupHooks.GetValueOrDefault(group.Id);
+            if (hook?.HookId is null) throw new NotificationDeliveryException("CONFIG_GROUP_HOOK_MISSING", false);
+            snapshot = new("WECOM_ROBOT", group.Id, group.Name, hook.Version, settings.PublicBaseUrl, episode.RequestedAt, null, null, null);
         }
         var text = HandoffNotificationText.Render(task, snapshot);
-        if (!settings.ChatGroup.TryGetValue(snapshot.NotificationCategory, out var hook) || !Regex.IsMatch(hook, "\\A[A-Za-z0-9_-]{10,200}\\z"))
+        var currentHook = settings.GroupHooks.GetValueOrDefault(snapshot.GroupId);
+        if (currentHook?.HookId is null || !Regex.IsMatch(currentHook.HookId, "\\A[A-Za-z0-9_-]{10,200}\\z"))
             throw new NotificationDeliveryException("CONFIG_WECOM_HOOK_ID_INVALID", false);
-        await PostAsync(task, new Uri("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Uri.EscapeDataString(hook)),
+        if (currentHook.Version != snapshot.GroupHookVersion)
+            throw new NotificationDeliveryException("GROUP_HOOK_CHANGED", false);
+        await PostAsync(task, new Uri("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Uri.EscapeDataString(currentHook.HookId)),
             new { msgtype = "text", text = new { content = text } }, "WECOM_ROBOT", null, ct);
+    }
+
+    /// <summary>
+    /// 向当前有效客服组发送不含访客资料的配置测试消息。
+    /// </summary>
+    public async Task SendTestGroupAsync(string groupId, CancellationToken ct)
+    {
+        if (!Enabled) throw new NotificationDeliveryException("CONFIG_DISABLED", false);
+        var settings = await configuration.ChatNotificationAsync(ct);
+        if (settings?.Enabled != true) throw new NotificationDeliveryException("CONFIG_DISABLED", false);
+        var routing = await configuration.RoutingAsync(ct);
+        var group = routing?.Groups.SingleOrDefault(item => item.Id == groupId && item.Enabled)
+            ?? throw new NotificationDeliveryException("GROUP_MISSING", false);
+        var hook = settings.GroupHooks.GetValueOrDefault(groupId);
+        if (hook?.HookId is null) throw new NotificationDeliveryException("CONFIG_GROUP_HOOK_MISSING", false);
+        var task = new ReliableTask { EventKey = "notification-test:" + Guard.Id("test"), TraceId = Guard.Id("trace") };
+        var content = "【客服组通知测试】\n接收组：" + group.Name + "\n配置已生效。";
+        await PostAsync(task, new Uri("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Uri.EscapeDataString(hook.HookId)),
+            new { msgtype = "text", text = new { content } }, "WECOM_ROBOT", null, ct);
     }
 
     /// <summary>

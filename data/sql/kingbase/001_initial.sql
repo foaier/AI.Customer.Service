@@ -118,10 +118,10 @@
 -- 字段 cs_agent_availability.expires_at：ONLINE 心跳本地时间截止，旧代次不能续约；可空。
 -- 字段 cs_agent_availability.status：明确选择的展示状态；非空，业务必需。
 -- 字段 cs_agent_availability.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
--- 表 cs_chat_notification_configuration：企业微信消息推送的持久开关和业务群配置。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
+-- 表 cs_chat_notification_configuration：企业微信消息推送的持久开关和动态客服组接收人配置。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_chat_notification_configuration.id：owner 内唯一业务标识。；非空，业务必需。
--- 字段 cs_chat_notification_configuration.chat_group：SALES、VISITOR、FINANCE、EMP 对应的官方企微机器人 Hook ID；非空，业务必需。
 -- 字段 cs_chat_notification_configuration.enabled：控制即时群通知、旧提醒和邮件投递；默认关闭，且必须同时启用部署总开关。；非空，业务必需。
+-- 字段 cs_chat_notification_configuration.group_hooks：动态客服组标识对应的机器人凭据及独立接收方版本，清除接收人时保留版本标记。；非空，业务必需。
 -- 字段 cs_chat_notification_configuration.public_base_url：客服站点 HTTPS 根地址，通知链接不携带凭据；非空，业务必需。
 -- 字段 cs_chat_notification_configuration.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_chat_notification_configuration_id：id；用于同归属业务键去重。
@@ -187,7 +187,6 @@
 -- 字段 cs_handoff_episode.agent_id：真实认领客服账号。；可空。
 -- 字段 cs_handoff_episode.assistant_config_id：服务端配置的助手引用，不随模型输出变化。；非空，业务必需。
 -- 字段 cs_handoff_episode.auto_close_at：ACTIVE 接待中最近客服回复后五分钟的自动结单截止。；可空。
--- 字段 cs_handoff_episode.category：申请时冻结的咨询主题。；非空，业务必需。
 -- 字段 cs_handoff_episode.claimed_at：首次认领本地时间。；可空。
 -- 字段 cs_handoff_episode.classification_source：MODEL 或明确的降级原因。；非空，业务必需。
 -- 字段 cs_handoff_episode.config_version：申请时的路由配置版本。；非空，业务必需。
@@ -221,6 +220,20 @@
 -- 字段 cs_handoff_proposal.user_facing_reason：有界可展示说明，不允许可执行 URL。；非空，业务必需。
 -- 字段 cs_handoff_proposal.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 查询索引 IX_cs_handoff_proposal_conversation_id：conversation_id；用于组织队列或 Worker 有界恢复。
+-- 表 cs_realtime_outbox：与业务事务共同提交的实时变化通知，数据库仍是会话和消息的事实来源。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
+-- 字段 cs_realtime_outbox.id：owner 内唯一业务标识。；非空，业务必需。
+-- 字段 cs_realtime_outbox.assistant_config_id：服务端助手范围；全局变化为空。；可空。
+-- 字段 cs_realtime_outbox.attempts：已领取并尝试发布的次数。；非空，业务必需。
+-- 字段 cs_realtime_outbox.conversation_id：受影响的会话；全局队列变化为空。；可空。
+-- 字段 cs_realtime_outbox.created_at：事件首次随业务事务提交的本地时间。；非空，业务必需。
+-- 字段 cs_realtime_outbox.due_at：本次可靠发布允许开始的本地时间。；非空，业务必需。
+-- 字段 cs_realtime_outbox.event_type：变化类别，只包含可公开路由的业务类型，不保存消息正文。；非空，业务必需。
+-- 字段 cs_realtime_outbox.last_failure：最近一次发布错误类型，不保存异常正文或凭据。；可空。
+-- 字段 cs_realtime_outbox.lease_id：当前发布租约标识，避免并发 Relay 重复领取同一行。；可空。
+-- 字段 cs_realtime_outbox.lease_until：当前发布租约的失效时间。；可空。
+-- 字段 cs_realtime_outbox.published_at：RabbitMQ publisher confirm 成功时间；未发布时为空。；可空。
+-- 字段 cs_realtime_outbox.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
+-- 查询索引 IX_cs_realtime_outbox_published_at_due_at_created_at：published_at, due_at, created_at；用于组织队列或 Worker 有界恢复。
 -- 表 cs_reception_calendar：组织级营业日历，只影响新等待周期，既有本地时间期限保持冻结；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_reception_calendar.id：owner 内唯一业务标识。；非空，业务必需。
 -- 字段 cs_reception_calendar.calendar_version：业务规则版本，改变时区、时间或日期覆盖时必须升级；非空，业务必需。
@@ -234,8 +247,8 @@
 -- 唯一索引 IX_cs_reception_calendar_id：id；用于同归属业务键去重。
 -- 表 cs_reception_configuration：客服 owner 的组织级分组、成员关联和助手路由，整体版本提交。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
 -- 字段 cs_reception_configuration.id：owner 内唯一业务标识。；非空，业务必需。
--- 字段 cs_reception_configuration.groups：四类本地接待组，账号只保存用户中心引用。；非空，业务必需。
--- 字段 cs_reception_configuration.routes：每个助手的四类主题到本地组的映射。；非空，业务必需。
+-- 字段 cs_reception_configuration.groups：管理员动态维护的本地接待组，账号只保存用户中心引用。；非空，业务必需。
+-- 字段 cs_reception_configuration.routes：每个助手可参与分配的组及默认接待组。；非空，业务必需。
 -- 字段 cs_reception_configuration.version：从一递增的乐观并发版本，幂等重放不得递增。；非空，业务必需。
 -- 唯一索引 IX_cs_reception_configuration_id：id；用于同归属业务键去重。
 -- 表 cs_reliable_task：带租约退避死信的副作用，核心事务只登记任务。；数据 owner：CustomerService；仅该 owner 写入，其他模块经应用端口读取。
@@ -325,13 +338,34 @@ CREATE TABLE cs_chat_notification_configuration (
     id character varying(128) NOT NULL,
     enabled boolean NOT NULL,
     public_base_url character varying(256) NOT NULL,
-    chat_group text NOT NULL,
+    group_hooks text NOT NULL,
     version bigint NOT NULL,
     CONSTRAINT "PK_cs_chat_notification_configuration" PRIMARY KEY (id),
     CONSTRAINT ck_cs_chat_notification_configuration_scope CHECK (
         id <> ''
         AND version >= 1
     )
+);
+
+CREATE TABLE cs_realtime_outbox (
+    id character varying(128) NOT NULL,
+    event_type character varying(128) NOT NULL,
+    conversation_id character varying(128),
+    assistant_config_id character varying(128),
+    created_at timestamp without time zone NOT NULL,
+    due_at timestamp without time zone NOT NULL,
+    lease_id character varying(128),
+    lease_until timestamp without time zone,
+    attempts integer NOT NULL,
+    published_at timestamp without time zone,
+    last_failure character varying(128),
+    version bigint NOT NULL,
+    CONSTRAINT "PK_cs_realtime_outbox" PRIMARY KEY (id),
+    CONSTRAINT ck_cs_realtime_outbox_scope CHECK (
+        id <> ''
+        AND version >= 1
+    ),
+    CONSTRAINT ck_realtime_outbox_attempts CHECK (attempts >= 0)
 );
 
 CREATE TABLE cs_reception_calendar (
@@ -607,7 +641,6 @@ CREATE TABLE cs_handoff_episode (
     trigger_source integer NOT NULL,
     reason_code integer NOT NULL,
     group_id character varying(128) NOT NULL,
-    category integer NOT NULL,
     config_version bigint NOT NULL,
     classification_source character varying(128) NOT NULL,
     agent_id character varying(128),
@@ -816,6 +849,8 @@ CREATE INDEX "IX_cs_handoff_episode_conversation_id" ON cs_handoff_episode (conv
 CREATE INDEX "IX_cs_handoff_episode_status_auto_close_at_id" ON cs_handoff_episode (status, auto_close_at, id);
 
 CREATE INDEX "IX_cs_handoff_proposal_conversation_id" ON cs_handoff_proposal (conversation_id);
+
+CREATE INDEX "IX_cs_realtime_outbox_published_at_due_at_created_at" ON cs_realtime_outbox (published_at, due_at, created_at);
 
 CREATE UNIQUE INDEX "IX_cs_reception_calendar_id" ON cs_reception_calendar (id);
 

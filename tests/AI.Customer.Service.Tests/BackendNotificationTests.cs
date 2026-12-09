@@ -18,15 +18,9 @@ namespace AI.Customer.Service.Tests;
 public sealed partial class WorkflowTests
 {
     /// <summary>
-    /// 四类业务使用合法企微机器人标识，测试不连接真实群。
+    /// 当前动态客服组配置合法企微机器人标识，测试不连接真实群。
     /// </summary>
-    private static Dictionary<string, string> NotificationGroups() => new()
-    {
-        ["SALES"] = "sales-hook-123",
-        ["VISITOR"] = "visitor-hook-123",
-        ["FINANCE"] = "finance-hook-123",
-        ["EMP"] = "other-hook-123"
-    };
+    private static Dictionary<string, string?> NotificationGroups() => new() { ["group_test_support"] = "support-hook-123" };
 
     /// <summary>
     /// 部署和持久开关都启用才登记通知；关闭期间创建的接待在重新启用后也不会补发。
@@ -40,14 +34,14 @@ public sealed partial class WorkflowTests
     {
         await application.ConfigureAsync();
         application.Notification.Enabled = deploymentEnabled;
-        application.Notification.UseConfiguredChatGroups = true;
+        application.Notification.UsePersistedNotificationConfiguration = true;
         using var manager = application.Client("agent-a");
         var settings = await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new
         {
             version = 0,
             enabled,
             publicBaseUrl = "https://support.example.com",
-            chatGroup = NotificationGroups()
+            groupHooks = NotificationGroups()
         });
         Assert.AreEqual(deploymentEnabled, settings.GetProperty("deploymentEnabled").GetBoolean());
         using var visitor = application.Client();
@@ -62,7 +56,7 @@ public sealed partial class WorkflowTests
         }
         Assert.AreEqual(expected, application.Notification.Accepted.Count);
         application.Notification.Enabled = true;
-        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 1, enabled = true, chatGroup = NotificationGroups() });
+        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 1, enabled = true, groupHooks = NotificationGroups() });
         await RunWorkerAsync();
         Assert.AreEqual(expected, application.Notification.Accepted.Count);
     }
@@ -80,7 +74,7 @@ public sealed partial class WorkflowTests
             version = 0,
             enabled = true,
             publicBaseUrl = "https://support.example.com",
-            chatGroup = NotificationGroups()
+            groupHooks = NotificationGroups()
         });
         using var visitor = application.Client();
         await RequestAsync(visitor, await SessionAsync(visitor));
@@ -104,7 +98,7 @@ public sealed partial class WorkflowTests
         var adapter = new NotificationHttpAdapter(http, Options.Create(options),
             scope.ServiceProvider.GetRequiredService<IConfigurationRepository>(), scope.ServiceProvider.GetRequiredService<IReceptionRepository>());
         Assert.IsFalse(adapter.Enabled);
-        Assert.IsFalse(adapter.UseConfiguredChatGroups);
+        Assert.IsFalse(adapter.UsePersistedNotificationConfiguration);
         Assert.AreEqual(0, adapter.SupportedKinds.Count);
         foreach (var kind in new[] { "HANDOFF_NOTIFY", "INTERNAL", "EMAIL", "EMAIL_REPLY", "EVENT" })
         {
@@ -128,16 +122,16 @@ public sealed partial class WorkflowTests
     public async Task ImmediateNotificationIsIdempotentPausedAndManuallyRecoverable()
     {
         await application.ConfigureAsync();
-        application.Notification.UseConfiguredChatGroups = true;
+        application.Notification.UsePersistedNotificationConfiguration = true;
         using var agent = application.Client("agent-a");
-        await SendAsync(agent, HttpMethod.Put, ChatConfigPath, new { version = 0, enabled = true, publicBaseUrl = "https://support.example.com", chatGroup = NotificationGroups() });
+        await SendAsync(agent, HttpMethod.Put, ChatConfigPath, new { version = 0, enabled = true, publicBaseUrl = "https://support.example.com", groupHooks = NotificationGroups() });
         using var visitor = application.Client();
         var id = await SessionAsync(visitor);
         var first = await RequestAsync(visitor, id, "first");
         await RequestAsync(visitor, id, "first");
         application.Clock.Advance(TimeSpan.FromMinutes(5));
         await GetAsync(visitor, VisitorPath(id) + "/waiting");
-        await SendAsync(agent, HttpMethod.Put, ChatConfigPath, new { version = 1, enabled = false, chatGroup = NotificationGroups() });
+        await SendAsync(agent, HttpMethod.Put, ChatConfigPath, new { version = 1, enabled = false, groupHooks = NotificationGroups() });
         await RunWorkerAsync();
         await using (var scope = application.Services.CreateAsyncScope())
         {
@@ -147,7 +141,7 @@ public sealed partial class WorkflowTests
             Assert.AreEqual(DeliveryState.PENDING, task.State);
             Assert.IsFalse(await db.Set<ReliableTask>().AnyAsync(x => x.Kind == "INTERNAL"));
         }
-        await SendAsync(agent, HttpMethod.Put, ChatConfigPath, new { version = 2, enabled = true, chatGroup = NotificationGroups() });
+        await SendAsync(agent, HttpMethod.Put, ChatConfigPath, new { version = 2, enabled = true, groupHooks = NotificationGroups() });
         application.Notification.Enabled = false;
         await RunWorkerAsync();
         await using (var scope = application.Services.CreateAsyncScope())
@@ -194,44 +188,55 @@ public sealed partial class WorkflowTests
     public void NotificationTextRetainsCompleteLinksAndUnicode()
     {
         var task = new ReliableTask { AssistantConfigId = "assistant-a", ConversationId = "conversation-a" };
-        var text = HandoffNotificationText.Render(task, new("WECOM_ROBOT", "FINANCE", "https://support.example.com", DateTime.Now.AddMinutes(-3), "zh-CN",
+        var text = HandoffNotificationText.Render(task, new("WECOM_ROBOT", "group_finance", "财务客服组", 1, "https://support.example.com", DateTime.Now.AddMinutes(-3), "zh-CN",
             string.Concat(Enumerable.Repeat("发票😀", 1000)), new string('答', 2000)));
         Assert.IsFalse(text.Contains("已等待"));
         Assert.IsTrue(Encoding.UTF8.GetByteCount(text) <= 2048);
         Assert.IsFalse(text.Contains('\uFFFD'));
-        StringAssert.Contains(text, "FINANCE");
+        StringAssert.Contains(text, "财务客服组");
         StringAssert.Contains(text, "😀");
         Assert.AreEqual(2, text.Split("https://support.example.com/b/inbox?assistantConfigId=assistant-a&conversationId=conversation-a").Length - 1);
     }
 
     /// <summary>
-    /// EMP 分类、已填写联系邮箱和企微链接按安全文本展示。
+    /// 自定义组名称、已填写联系邮箱和企微链接按安全文本展示。
     /// </summary>
     [TestMethod]
     public void NotificationTextShowsContactAndEscapesMarkdown()
     {
         var task = new ReliableTask { AssistantConfigId = "assistant-a", ConversationId = "conversation-a" };
-        var snapshot = new HandoffNotificationSnapshot("WECOM_ROBOT", "EMP", "https://support.example.com", DateTime.Now, "zh-CN", "问题摘要", null,
+        var snapshot = new HandoffNotificationSnapshot("WECOM_ROBOT", "group_other", "其他客服组", 1, "https://support.example.com", DateTime.Now, "zh-CN", "问题摘要", null,
             "person_[a]@example.com");
 
         var text = HandoffNotificationText.Render(task, snapshot);
 
-        StringAssert.Contains(text, "其他客服（EMP）");
+        StringAssert.Contains(text, "其他客服组");
         StringAssert.Contains(text, "person\\_\\[a\\]@example.com");
         StringAssert.Contains(text, "[接手对话](https://support.example.com/b/inbox?");
         Assert.IsFalse(snapshot.ToString().Contains("person_[a]@example.com", StringComparison.Ordinal));
     }
 
     /// <summary>
-    /// 财务是正式枚举，拒绝旧类别写回；默认组引用保持历史散列不变。
+    /// 动态组可携带匹配词和识别提示词，路由命令不再接受固定类别字段。
     /// </summary>
     [TestMethod]
-    public async Task FinanceIsCanonicalAndOldCategoryIsRejected()
+    public async Task DynamicGroupsExposeEditableRoutingRules()
     {
+        await application.ConfigureAsync();
         using var agent = application.Client("agent-a");
         var value = await GetAsync(agent, "/api/customer-service/configuration");
-        Assert.IsTrue(value.GetProperty("groups").EnumerateArray().Any(x => x.GetProperty("category").GetString() == "FINANCE"));
-        var stale = value.GetRawText().Replace("FINANCE", "MEDIA", StringComparison.Ordinal);
+        var group = value.GetProperty("groups").EnumerateArray().Single();
+        Assert.AreEqual("group_test_support", group.GetProperty("id").GetString());
+        Assert.AreEqual("ANY", group.GetProperty("matchMode").GetString());
+        Assert.IsTrue(group.TryGetProperty("aiInstructions", out _));
+        Assert.IsFalse(group.TryGetProperty("category", out _));
+        await SendAsync(agent, HttpMethod.Put, "/api/customer-service/configuration", new
+        {
+            version = value.GetProperty("version").GetInt64(),
+            groups = Array.Empty<object>(),
+            routes = Array.Empty<object>()
+        }, HttpStatusCode.BadRequest);
+        var stale = value.GetRawText().Replace("groupIds", "groups", StringComparison.Ordinal);
         using var body = JsonDocument.Parse(stale);
         await SendAsync(agent, HttpMethod.Put, "/api/customer-service/configuration", body.RootElement, HttpStatusCode.BadRequest);
     }

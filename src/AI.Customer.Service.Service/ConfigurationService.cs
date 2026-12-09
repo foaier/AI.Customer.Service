@@ -12,15 +12,18 @@ namespace AI.Customer.Service.Service;
 /// 本地业务分组及日历的配置编排，不维护用户中心账号主数据。
 /// </summary>
 /// <param name="repository"> 配置 owner。 </param>
+/// <param name="receptions">
+/// 校验组成员移除时是否仍负责未结束接待。
+/// </param>
 /// <param name="transactions"> 共享本地事务。 </param>
 /// <param name="accounts"> 事务外核验账号。 </param>
 /// <param name="access"> 统一准入。 </param>
 /// <param name="options"> 部署默认规则。 </param>
-public sealed class ConfigurationService(IConfigurationRepository repository, IUnitOfWork transactions,
+public sealed class ConfigurationService(IConfigurationRepository repository, IReceptionRepository receptions, IUnitOfWork transactions,
     IAccountDirectory accounts, AccessService access, IOptions<CustomerServiceOptions> options)
 {
     /// <summary>
-    /// 未保存只读返回四个稳定组，不创建成员或授予权限。
+    /// 未保存只读返回空配置，必须由管理员创建客服组后才能接收人工申请。
     /// </summary>
     public async Task<RoutingConfiguration> GetAsync(Actor actor, CancellationToken ct) =>
         await repository.RoutingAsync(ct) ?? Defaults();
@@ -31,9 +34,25 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IU
     public async Task<RoutingConfiguration> SaveAsync(Actor actor, RoutingCommand command, CancellationToken ct)
     {
         ValidateRouting(actor, command);
+        var existing = await repository.RoutingAsync(ct);
+        if (existing is not null && existing.Groups.Any(old => command.Groups.All(group => group.Id != old.Id)))
+        {
+            throw BusinessException.Invalid("客服组不能直接删除，请停止接单并归档，以保留历史分组和通知记录");
+        }
         var verified = new List<ReceptionGroup>();
         foreach (var group in command.Groups)
         {
+            var old = existing?.Groups.SingleOrDefault(value => value.Id == group.Id);
+            if (old is not null)
+            {
+                var removed = old.Members.Select(member => member.AccountId)
+                    .Except(group.Members.Select(member => member.AccountId), StringComparer.Ordinal);
+                foreach (var account in removed)
+                {
+                    if (await receptions.HasActiveReceptionAsync(group.Id, account, ct))
+                        throw BusinessException.Conflict("客服仍负责未结束接待，请先结束或改派后再移除成员");
+                }
+            }
             var members = new List<Member>();
             foreach (var member in group.Members)
             {
@@ -142,38 +161,41 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IU
     }
 
     /// <summary>
-    /// 创建同组织稳定默认组，读操作无数据库副作用。
+    /// 返回尚未配置分组的只读草稿，读操作无数据库副作用。
     /// </summary>
     public static RoutingConfiguration Defaults() =>
         new()
         {
             Id = "routing",
             Version = 0,
-            Groups = Enum.GetValues<Category>().Select(c => new ReceptionGroup(
-                "group_" + Guard.Fingerprint(c == Category.FINANCE ? "MEDIA" : c.ToString())[..24], c,
-                c switch { Category.EXHIBITOR => "展商组", Category.VISITOR => "客服组", Category.FINANCE => "财务客服", _ => "其他组" }, [])).ToList()
+            Groups = [],
+            Routes = []
         };
 
     /// <summary>
-    /// 完整检查四类、成员唯一性、助手归属及映射，不允许外部组越权成为本地组。
+    /// 检查动态组、关键词、成员唯一性及助手分配范围，不允许外部目录组越权成为本地组。
     /// </summary>
     private void ValidateRouting(Actor actor, RoutingCommand command)
     {
-        if (command.Version < 0 || command.Groups is null || command.Routes is null || command.Groups.Count != 4 ||
-            command.Groups.Any(g => g is null || g.Members is null) ||
-            command.Groups.Select(g => g.Category).Distinct().Count() != 4 ||
-            command.Groups.Select(g => g.Id).Distinct().Count() != 4 || command.Routes.Count > 1000)
+        if (command.Version < 0 || command.Groups is null || command.Routes is null || command.Groups.Count > 500 ||
+            command.Groups.Any(g => g is null || g.Members is null || g.MatchKeywords is null ||
+                g.ExcludedKeywords is null || g.Description is null || g.Name is null || g.AiInstructions is null || g.MatchMode is null) ||
+            command.Groups.Select(g => g.Id).Distinct().Count() != command.Groups.Count || command.Routes.Count > 1000)
         {
-            throw BusinessException.Invalid("必须提供四类完整接待组及有效路由");
+            throw BusinessException.Invalid("客服组或助手路由配置无效");
         }
         foreach (var group in command.Groups)
         {
             Guard.Text(group.Id, "业务组", 64);
             Guard.Text(group.Name, "组名称", 128);
-            if (!Enum.IsDefined(group.Category) || group.Members.Count > 1000 ||
+            if (group.Description.Length > 500 || group.AiInstructions.Length > 4000 ||
+                group.MatchMode is not ("ANY" or "ALL") || group.MatchKeywords.Count > 100 || group.ExcludedKeywords.Count > 100 ||
+                group.MatchKeywords.Concat(group.ExcludedKeywords).Any(x => string.IsNullOrWhiteSpace(x) || x.Trim().Length > 64) ||
+                group.MatchKeywords.Concat(group.ExcludedKeywords).Distinct(StringComparer.OrdinalIgnoreCase).Count() !=
+                    group.MatchKeywords.Count + group.ExcludedKeywords.Count || group.Members.Count > 1000 ||
                 group.Members.Select(m => m.AccountId).Distinct().Count() != group.Members.Count)
             {
-                throw BusinessException.Invalid("组成员重复或超出范围");
+                throw BusinessException.Invalid("客服组规则、成员或组状态超出有效范围");
             }
         }
         if (command.Routes.Select(r => r.AssistantConfigId).Distinct().Count() != command.Routes.Count)
@@ -183,10 +205,12 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IU
         foreach (var route in command.Routes)
         {
             access.RequireAssistant(actor, route.AssistantConfigId);
-            if (route.Groups is null || route.Groups.Count != 4 || Enum.GetValues<Category>().Any(c =>
-                !route.Groups.TryGetValue(c, out var group) || !command.Groups.Any(g => g.Id == group && g.Category == c)))
+            if (route.GroupIds is null || route.GroupIds.Count is < 1 or > 500 ||
+                route.GroupIds.Distinct(StringComparer.Ordinal).Count() != route.GroupIds.Count ||
+                string.IsNullOrWhiteSpace(route.DefaultGroupId) || !route.GroupIds.Contains(route.DefaultGroupId) ||
+                route.GroupIds.Any(id => !command.Groups.Any(g => g.Id == id && g.Enabled && g.Members.Count > 0)))
             {
-                throw BusinessException.Invalid("助手必须映射四类同类别业务组");
+                throw BusinessException.Invalid("助手只能配置有有效成员的接待组，并须选择其中一个作为默认组");
             }
         }
     }

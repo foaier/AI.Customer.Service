@@ -10,9 +10,8 @@ namespace AI.Customer.Service.Api.Contracts;
 /// <param name="Email">
 /// 访客提交的有效联系邮箱，申请人工时必填。
 /// </param>
-/// <param name="Category"> 邮箱卡返回的主题分类，提交时固定并参与幂等校验。 </param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record HandoffCommand(string RequestId, string? Email = null, Category? Category = null);
+public sealed record HandoffCommand(string RequestId, string? Email = null);
 
 /// <summary>
 /// 带聚合版本的状态命令。
@@ -129,9 +128,9 @@ public sealed record SurveyChoice(long ExpectedVersion, HandoffChoice Choice, st
 /// </summary>
 /// <param name="Version"> 未保存为 0。 </param>
 /// <param name="Groups">
-/// 四类完整本地组。
+/// 所有本地客服组的可编辑配置。
 /// </param>
-/// <param name="Routes"> 助手主题映射。 </param>
+/// <param name="Routes"> 助手可接待组及默认组。 </param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RoutingCommand(long Version, List<ReceptionGroup> Groups, List<AssistantRoute> Routes);
 
@@ -139,14 +138,26 @@ public sealed record RoutingCommand(long Version, List<ReceptionGroup> Groups, L
 /// 保存企业微信消息推送开关、客服站点和业务群映射。
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ChatNotificationCommand(long Version, Dictionary<string, string> ChatGroup, bool? Enabled = null,
-    string? PublicBaseUrl = null)
+public sealed record ChatNotificationCommand(long Version, Dictionary<string, string?> GroupHooks,
+    List<string>? ClearGroupIds = null, bool? Enabled = null, string? PublicBaseUrl = null)
 {
     /// <summary>
     /// 避免对象摘要泄露群机器人密钥。
     /// </summary>
     public override string ToString() => "ChatNotificationCommand[REDACTED]";
 }
+
+/// <summary>
+/// 管理员确认接收组后重试一条客服组通知死信。
+/// </summary>
+/// <param name="GroupId">
+/// 动态客服组稳定标识。
+/// </param>
+/// <param name="EventKey">
+/// 原通知的稳定投递键。
+/// </param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record NotificationRetryCommand(string GroupId, string EventKey);
 
 /// <summary>
 /// 正式组织日历完整 CAS 保存。
@@ -204,8 +215,14 @@ public sealed record CalendarPreview(CalendarCommand Calendar, DateTimeOffset At
 /// </summary>
 /// <param name="AssistantConfigId"> 可信助手引用。 </param>
 /// <param name="Context"> 1 至 16000 字符上下文。 </param>
+/// <param name="Groups">
+/// 可选的未保存动态客服组草稿。
+/// </param>
+/// <param name="Route">
+/// 可选的未保存助手路由草稿。
+/// </param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RoutingPreview(string AssistantConfigId, string Context);
+public sealed record RoutingPreview(string AssistantConfigId, string Context, List<ReceptionGroup>? Groups = null, AssistantRoute? Route = null);
 
 /// <summary>
 /// AI 聊天请求，归属只读服务端助手注册表。

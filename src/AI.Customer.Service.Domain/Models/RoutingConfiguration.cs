@@ -6,24 +6,30 @@ namespace AI.Customer.Service.Domain.Models;
 public sealed class RoutingConfiguration : Aggregate
 {
     /// <summary>
-    /// 四类本地接待组，账号只保存用户中心引用。
+    /// 管理员动态维护的本地接待组，账号只保存用户中心引用。
     /// </summary>
     public List<ReceptionGroup> Groups { get; set; } = [];
 
     /// <summary>
-    /// 每个助手的四类主题到本地组的映射。
+    /// 每个助手可参与分配的组及默认接待组。
     /// </summary>
     public List<AssistantRoute> Routes { get; set; } = [];
 }
 
 /// <summary>
-/// 本地接待组，独立于用户中心人员候选分组。
+/// 可配置匹配规则、模型说明、通知渠道和成员的本地接待组。
 /// </summary>
 /// <param name="Id"> 稳定组引用。 </param>
-/// <param name="Category"> 固定主题类别。 </param>
 /// <param name="Name"> 可配置展示名。 </param>
+/// <param name="Description"> 组职责说明。 </param>
+/// <param name="Enabled"> 是否接受新申请。 </param>
+/// <param name="MatchMode"> ANY 或 ALL 关键词匹配方式。 </param>
+/// <param name="MatchKeywords"> 参与正向匹配的词语。 </param>
+/// <param name="ExcludedKeywords"> 命中后排除此组的词语。 </param>
+/// <param name="AiInstructions"> 模型识别此组适用范围的管理员说明。 </param>
 /// <param name="Members"> 经实时外部核验的账号引用。 </param>
-public sealed record ReceptionGroup(string Id, Category Category, string Name, List<Member> Members);
+public sealed record ReceptionGroup(string Id, string Name, string Description, bool Enabled, string MatchMode,
+    List<string> MatchKeywords, List<string> ExcludedKeywords, string AiInstructions, List<Member> Members);
 
 /// <summary>
 /// 已核验的外部账号引用，不包含邮箱或电话。
@@ -33,20 +39,21 @@ public sealed record ReceptionGroup(string Id, Category Category, string Name, L
 public sealed record Member(string AccountId, string DisplayName);
 
 /// <summary>
-/// 助手四类咨询主题的持久映射。
+/// 助手可用客服组和无法分类时的兜底组。
 /// </summary>
 /// <param name="AssistantConfigId"> 服务端可信助手。 </param>
-/// <param name="Groups"> 主题到本地组的完整映射。 </param>
-public sealed record AssistantRoute(string AssistantConfigId, Dictionary<Category, string> Groups);
+/// <param name="GroupIds"> 此助手允许接收新申请的客服组。 </param>
+/// <param name="DefaultGroupId"> 识别失败时接收申请的默认客服组。 </param>
+public sealed record AssistantRoute(string AssistantConfigId, List<string> GroupIds, string DefaultGroupId);
 
 /// <summary>
 /// 模型只能提供主题分类，不能决定实际组或身份。
 /// </summary>
-/// <param name="Category"> 分类结果。 </param>
+/// <param name="GroupId"> 分类命中的组，兜底时为空。 </param>
 /// <param name="Confidence"> 零至一置信度。 </param>
 /// <param name="Source"> MODEL 或明确降级原因。 </param>
 /// <param name="Policy"> 策略版本。 </param>
-public sealed record Classification(Category Category, double Confidence, string Source, string Policy = "context-semantic-v1");
+public sealed record Classification(string? GroupId, double Confidence, string Source, string Policy = "group-routing-v1");
 
 /// <summary>
 /// 外部用户中心最小目录分页，不可用时不能返回伪空列表。

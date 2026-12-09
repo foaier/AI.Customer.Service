@@ -26,11 +26,6 @@ public sealed class Episode : ConversationAggregate
     public string GroupId { get; set; } = "";
 
     /// <summary>
-    /// 申请时冻结的咨询主题。
-    /// </summary>
-    public Category Category { get; set; }
-
-    /// <summary>
     /// 申请时的路由配置版本。
     /// </summary>
     public long ConfigVersion { get; set; }

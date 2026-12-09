@@ -29,7 +29,7 @@ public sealed class ReliableTaskProcessor(ITaskRepository tasks, IFollowupReposi
     public async Task RunOnceAsync(CancellationToken ct)
     {
         var kinds = notification.Enabled ? notification.SupportedKinds.Append("SYSTEM_HANDOFF").ToArray() : ["SYSTEM_HANDOFF"];
-        var due = await tasks.DueAsync(kinds, clock.GetLocalNow().LocalDateTime, 100, ct, notification.Enabled && notification.UseConfiguredChatGroups);
+        var due = await tasks.DueAsync(kinds, clock.GetLocalNow().LocalDateTime, 100, ct, notification.Enabled && notification.UsePersistedNotificationConfiguration);
         foreach (var candidate in due)
         {
             var lease = await ClaimAsync(candidate, ct);

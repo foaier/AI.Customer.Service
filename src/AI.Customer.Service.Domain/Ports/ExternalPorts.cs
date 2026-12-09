@@ -72,9 +72,9 @@ public interface IChatModel
     IAsyncEnumerable<ModelDelta> StreamAsync(ModelRequest request, CancellationToken ct);
 
     /// <summary>
-    /// 只识别主题，失败或低置信时由适配器降 OTHER
+    /// 按当前有效客服组识别目标组，返回值仍由业务层复核
     /// </summary>
-    Task<Classification> ClassifyAsync(Scope scope, string context, CancellationToken ct);
+    Task<Classification> ClassifyAsync(Scope scope, string context, IReadOnlyList<ReceptionGroup> groups, CancellationToken ct);
 }
 
 /// <summary>
@@ -110,13 +110,19 @@ public interface INotificationPort
     /// </summary>
     IReadOnlyCollection<string> SupportedKinds { get; }
     /// <summary>
-    /// 按组织持久开关领取通知，包含 INTERNAL/HANDOFF_NOTIFY；未启用组织不消耗尝试。
+    /// 启用基于持久通知配置的任务领取筛选；未启用配置的组织不消耗尝试。
     /// </summary>
-    bool UseConfiguredChatGroups => false;
+    bool UsePersistedNotificationConfiguration => false;
     /// <summary>
     /// 按稳定 eventKey 投递并验证网关明确受理，在业务事务外执行。
     /// </summary>
     Task SendAsync(ReliableTask task, CancellationToken ct);
+
+    /// <summary>
+    /// 向指定动态客服组发送管理员触发的测试消息。
+    /// </summary>
+    Task SendTestGroupAsync(string groupId, CancellationToken ct) =>
+        throw new NotSupportedException("通知适配器未实现分组测试推送");
 }
 
 /// <summary>

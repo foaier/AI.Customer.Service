@@ -20,18 +20,11 @@ public static class HandoffNotificationText
             throw new NotificationDeliveryException("CONFIG_PUBLIC_URL_INVALID", false);
         var url = root.TrimEnd('/') + "/b/inbox?assistantConfigId=" + Uri.EscapeDataString(task.AssistantConfigId) +
             "&conversationId=" + Uri.EscapeDataString(task.ConversationId);
-        var category = snapshot.NotificationCategory switch
-        {
-            "SALES" => "参展咨询/展位销售（SALES）等展商相关",
-            "VISITOR" => "观众咨询/预登记等观众相关（VISITOR）",
-            "FINANCE" => "付款/发票/账单等财务相关（FINANCE）",
-            "EMP" => "其他客服（EMP）",
-            _ => "[—]"
-        };
+        var groupName = Display(snapshot.GroupName);
         var contact = string.IsNullOrWhiteSpace(snapshot.ContactEmail)
             ? ""
             : "\n用户：" + Display(snapshot.ContactEmail);
-        var prefix = $"【实时转接请求】｜{category}\n渠道：网站    语言：{Display(snapshot.Language)}{contact}\n摘要：";
+        var prefix = $"【实时转接请求】｜{groupName}\n渠道：网站    语言：{Display(snapshot.Language)}{contact}\n摘要：";
         const string middle = "\nAI 已回复：";
         var suffix = "\n[接手对话](" + url + ")\n[查看完整对话](" + url + ")";
         var budget = 2048 - Encoding.UTF8.GetByteCount(prefix + middle + suffix);

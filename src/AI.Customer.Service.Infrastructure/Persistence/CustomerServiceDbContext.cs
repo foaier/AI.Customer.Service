@@ -52,7 +52,7 @@ public sealed class CustomerServiceDbContext(DbContextOptions<CustomerServiceDbC
         model.Entity<RealtimeOutbox>().HasIndex(x => new { x.PublishedAt, x.DueAt, x.CreatedAt });
         model.Entity<RealtimeOutbox>().ToTable(t => t.HasCheckConstraint("ck_realtime_outbox_attempts", "attempts >= 0"));
 
-        Json(model.Entity<ChatNotificationConfiguration>().Property(x => x.ChatGroup));
+        Json(model.Entity<ChatNotificationConfiguration>().Property(x => x.GroupHooks));
         model.Entity<ChatNotificationConfiguration>().HasIndex(x => x.Id).IsUnique();
         Json(model.Entity<RoutingConfiguration>().Property(x => x.Groups));
         Json(model.Entity<RoutingConfiguration>().Property(x => x.Routes));

@@ -114,29 +114,6 @@ public enum ReasonCode
 }
 
 /// <summary>
-/// 主题分类结果，不代表访客身份或客服权限。
-/// </summary>
-public enum Category
-{
-    /// <summary>
-    /// 参展及展商咨询。
-    /// </summary>
-    EXHIBITOR,
-    /// <summary>
-    /// 观众及一般参观咨询。
-    /// </summary>
-    VISITOR,
-    /// <summary>
-    /// 付款、发票及账单咨询；沿用旧媒体类别的数据库数值 2。
-    /// </summary>
-    FINANCE,
-    /// <summary>
-    /// 未知主题或模型降级。
-    /// </summary>
-    OTHER
-}
-
-/// <summary>
 /// 等待流程独立于人工接待状态，邮箱只在明确提交时保存。
 /// </summary>
 public enum WaitingState

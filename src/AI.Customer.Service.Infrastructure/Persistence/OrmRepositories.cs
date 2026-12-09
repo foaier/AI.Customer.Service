@@ -154,6 +154,13 @@ public sealed class ConversationRepository(CustomerServiceDbContext db) : IConve
 public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptionRepository
 {
     /// <summary>
+    /// 判断客服是否仍负责指定客服组的未结束接待，防止成员移除后失去原周期权限。
+    /// </summary>
+    public Task<bool> HasActiveReceptionAsync(string groupId, string accountId, CancellationToken ct) =>
+        db.Set<Episode>().AnyAsync(x => x.GroupId == groupId && x.AgentId == accountId &&
+            (x.Status == EpisodeStatus.CLAIMED || x.Status == EpisodeStatus.ACTIVE), ct);
+
+    /// <summary>
     /// 在完整会话范围内按申请时间和标识倒序读取最新接待周期，无记录时返回空。
     /// </summary>
     public Task<Episode?> LatestAsync(Scope scope, CancellationToken ct) =>
@@ -394,10 +401,10 @@ public sealed class TaskRepository(CustomerServiceDbContext db) : ITaskRepositor
     /// <summary>
     /// 按已启用通道及可选的组织通知开关筛选到期或租约失效的任务，按到期时间限制返回数量。
     /// </summary>
-    public Task<List<ReliableTask>> DueAsync(IReadOnlyCollection<string> kinds, DateTime now, int limit, CancellationToken ct, bool includeConfiguredChatGroups = false) =>
+    public Task<List<ReliableTask>> DueAsync(IReadOnlyCollection<string> kinds, DateTime now, int limit, CancellationToken ct, bool includePersistedNotifications = false) =>
         db.Set<ReliableTask>().AsNoTracking().Where(x =>
-            ((!includeConfiguredChatGroups && kinds.Contains(x.Kind)) ||
-             (includeConfiguredChatGroups &&
+            ((!includePersistedNotifications && kinds.Contains(x.Kind)) ||
+             (includePersistedNotifications &&
               ((kinds.Contains(x.Kind) && (x.Kind == "EVENT" || x.Kind == "SYSTEM_HANDOFF")) ||
                ((kinds.Contains(x.Kind) || x.Kind == "INTERNAL" || x.Kind == "HANDOFF_NOTIFY") &&
                 db.Set<ChatNotificationConfiguration>().Any(c =>  c.Enabled))))) &&

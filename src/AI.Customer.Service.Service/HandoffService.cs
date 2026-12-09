@@ -17,7 +17,7 @@ namespace AI.Customer.Service.Service;
 /// </param>
 /// <param name="transactions"> 共享事务。 </param>
 /// <param name="runtime"> Conversation 回复权端口。 </param>
-/// <param name="model"> 主题语义分类端口。 </param>
+/// <param name="routing"> 动态客服组关键词和语义路由。 </param>
 /// <param name="conversations"> 最小真实历史端口。 </param>
 /// <param name="journal"> 幂等回执及可靠事件。 </param>
 /// <param name="waitingService"> 同事务保存访客确认的联系方式。 </param>
@@ -27,24 +27,20 @@ namespace AI.Customer.Service.Service;
 /// <param name="options"> 建议有效期规则。 </param>
 /// <param name="notifications"> 新申请同事务登记即时通知。 </param>
 public sealed class HandoffService(IReceptionRepository repository, IConfigurationRepository configuration, IUnitOfWork transactions,
-    ConversationRuntime runtime, IChatModel model, IConversationRepository conversations, CommandJournal journal,
+    ConversationRuntime runtime, GroupRoutingService routing, IConversationRepository conversations, CommandJournal journal,
     WaitingService waitingService, TimeProvider clock, IOptions<CustomerServiceOptions> options, HandoffNotificationService notifications)
 {
     /// <summary>
     /// 访客明确申请不经过建议二次确认；同键重放不重复切换回复权。
     /// </summary>
     public async Task<object> RequestAsync(Actor actor, Scope scope, string request, TriggerSource source, ReasonCode reason,
-        CancellationToken ct, string? failedTurnId = null, string? email = null, Category? category = null)
+        CancellationToken ct, string? failedTurnId = null, string? email = null)
     {
         var contactEmail = source == TriggerSource.SYSTEM_POLICY ? null : RequireContactEmail(email);
-        var classification = category is { } cardCategory
-            ? new Classification(cardCategory, 0, "CARD")
-            : await PrepareAsync(scope, ct);
+        var classification = await PrepareAsync(scope, ct);
         return await transactions.ExecuteAsync(async () =>
         {
-            object input = category is null
-                ? new { requestId = request, source, reason, email = contactEmail }
-                : new { requestId = request, source, reason, email = contactEmail, category = (Category?)classification.Category };
+            object input = new { requestId = request, source, reason, email = contactEmail };
             var prior = await journal.ReplayAsync(scope, actor, "REQUEST", request, input, ct);
             if (prior is not null)
             {
@@ -169,21 +165,25 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
     /// 共享事务内创建周期、冻结路由并原子取得回复权，供调查和系统任务编排复用。
     /// </summary>
     public async Task<Episode> CreateInTransactionAsync(Scope scope, string principal, TriggerSource source, ReasonCode reason,
-        Classification classification, string trace, CancellationToken ct, string? email = null)
+        GroupRoutingResult classification, string trace, CancellationToken ct, string? email = null)
     {
         var config = await configuration.RoutingAsync(ct);
         var route = config?.Routes.SingleOrDefault(r => r.AssistantConfigId == scope.AssistantConfigId);
-        if (route is null || !route.Groups.TryGetValue(classification.Category, out var group) || !config!.Groups.Any(g => g.Id == group))
+        var selectedGroup = classification.Classification.GroupId is null ? null : config?.Groups.SingleOrDefault(group =>
+            group.Id == classification.Classification.GroupId && group.Enabled && group.Members.Count > 0 && route?.GroupIds.Contains(group.Id) == true);
+        selectedGroup ??= config?.Groups.SingleOrDefault(group => group.Id == route?.DefaultGroupId && group.Enabled && group.Members.Count > 0);
+        if (config is null || route is null || selectedGroup is null)
         {
-            throw BusinessException.Conflict("助手尚未保存完整客服路由");
+            throw BusinessException.Conflict("助手尚未配置有效默认组，或当前没有可接待客服");
         }
         var episode = ConversationRuntime.Bind<Episode>(scope, principal, Guard.Id("episode"));
         episode.TriggerSource = source;
         episode.ReasonCode = reason;
-        episode.GroupId = group;
-        episode.Category = classification.Category;
+        episode.GroupId = selectedGroup.Id;
         episode.ConfigVersion = config.Version;
-        episode.ClassificationSource = classification.Source;
+        episode.ClassificationSource = selectedGroup.Id == classification.Group.Id
+            ? classification.Classification.Source
+            : "CONFIG_CHANGED_DEFAULT";
         episode.RequestedAt = clock.GetLocalNow().LocalDateTime;
         episode.TraceId = trace;
         await runtime.TakeHumanAsync(scope, episode.Id, ct);
@@ -201,15 +201,15 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
     }
 
     /// <summary>
-    /// 事务外根据最近成功历史识别主题，模型失败只能降 OTHER，不阻断明确申请。
+    /// 事务外按客服组关键词和管理员模型说明识别接待组，分类失败使用助手默认组。
     /// </summary>
-    public async Task<Classification> PrepareAsync(Scope scope, CancellationToken ct)
+    public async Task<GroupRoutingResult> PrepareAsync(Scope scope, CancellationToken ct)
     {
+        var config = await configuration.RoutingAsync(ct);
+        if (config is null) throw BusinessException.Conflict("尚未配置客服组和默认接待组");
         var turns = await conversations.TurnsAsync(scope, 10, ct);
         var context = string.Join("\n", turns.Select(t => t.UserContent));
-        return string.IsNullOrWhiteSpace(context)
-            ? new(Category.OTHER, 0, "CONTEXT_MISSING")
-            : await model.ClassifyAsync(scope, context.Length > 16000 ? context[^16000..] : context, ct);
+        return await routing.ResolveAsync(config, scope, context.Length > 16000 ? context[^16000..] : context, ct);
     }
 
     /// <summary>

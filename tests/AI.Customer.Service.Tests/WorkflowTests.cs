@@ -470,10 +470,10 @@ public sealed partial class WorkflowTests
     }
 
     /// <summary>
-    /// 邮箱卡提交复用首次分类，避免重复模型判断改变冻结路由。
+    /// 邮箱卡提交时重新按动态组规则路由，不接受客户端伪造分组。
     /// </summary>
     [TestMethod]
-    public async Task DirectHandoffSubmissionUsesTheCategoryReturnedByItsCard()
+    public async Task DirectHandoffSubmissionUsesDynamicDefaultGroup()
     {
         await application.ConfigureAsync();
         using var visitor = application.Client();
@@ -483,22 +483,48 @@ public sealed partial class WorkflowTests
             .Single(line => line.StartsWith("data:", StringComparison.Ordinal) && line.Contains("handoff.email_required", StringComparison.Ordinal));
         using var card = JsonDocument.Parse(cardLine["data:".Length..].Trim());
         var cardData = card.RootElement.GetProperty("data");
-        var category = cardData.GetProperty("category").GetString();
-        Assert.IsNotNull(category);
-        var classifications = application.Model.ClassificationCalls;
+        Assert.AreEqual("group_test_support", cardData.GetProperty("groupId").GetString());
 
         await SendAsync(visitor, HttpMethod.Post, VisitorPath(id) + "/handoffs", new
         {
             requestId = cardData.GetProperty("requestId").GetString(),
-            email = "visitor@example.com",
-            category
+            email = "visitor@example.com"
         });
 
-        Assert.AreEqual(classifications, application.Model.ClassificationCalls);
+        Assert.AreEqual(0, application.Model.ClassificationCalls, "首轮明确转人工没有历史上下文，应直接使用助手默认组");
         await using var scope = application.Services.CreateAsyncScope();
         var episode = await scope.ServiceProvider.GetRequiredService<CustomerServiceDbContext>().Set<Episode>().SingleAsync();
-        Assert.AreEqual(Enum.Parse<Category>(category), episode.Category);
-        Assert.AreEqual("CARD", episode.ClassificationSource);
+        Assert.AreEqual("group_test_support", episode.GroupId);
+        Assert.AreEqual("CONTEXT_MISSING", episode.ClassificationSource);
+    }
+
+    /// <summary>
+    /// 分组预览按可编辑匹配词直达唯一组，模型不确定时返回助手动态默认组。
+    /// </summary>
+    [TestMethod]
+    public async Task DynamicGroupKeywordsAndFallbackDrivePreview()
+    {
+        await application.ConfigureAsync();
+        using var manager = application.Client("agent-a");
+        var keyword = await SendAsync(manager, HttpMethod.Post, "/api/customer-service/configuration/preview", new
+        {
+            assistantConfigId = "assistant-a",
+            context = "我的账单金额有误"
+        });
+        Assert.AreEqual("group_test_support", keyword.GetProperty("groupId").GetString());
+        Assert.AreEqual("KEYWORD", keyword.GetProperty("source").GetString());
+        Assert.IsFalse(keyword.GetProperty("usedDefaultGroup").GetBoolean());
+        Assert.AreEqual(0, application.Model.ClassificationCalls);
+
+        var fallback = await SendAsync(manager, HttpMethod.Post, "/api/customer-service/configuration/preview", new
+        {
+            assistantConfigId = "assistant-a",
+            context = "请让人工客服帮忙看看"
+        });
+        Assert.AreEqual("group_test_support", fallback.GetProperty("groupId").GetString());
+        Assert.IsTrue(fallback.GetProperty("usedDefaultGroup").GetBoolean());
+        Assert.AreEqual("TEST_FALLBACK", fallback.GetProperty("source").GetString());
+        Assert.AreEqual(1, application.Model.ClassificationCalls);
     }
 
     /// <summary>

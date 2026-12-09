@@ -110,7 +110,7 @@ public sealed class ProtocolTests
     }
 
     /// <summary>
-    /// 截断的模型流不能伪装成功，不够置信的语义分类必须降 OTHER。
+    /// 截断的模型流不能伪装成功；低置信组选择由分配器降级到默认组。
     /// </summary>
     [TestMethod]
     public async Task IncompleteStreamFailsAndClassificationFallsBack()
@@ -131,8 +131,11 @@ public sealed class ProtocolTests
                 Assert.Fail("被截断的回答不能产生成功增量");
             }
         });
-        using var classificationHttp = new HttpClient(new ProtocolHandler(_ => Task.FromResult(AgentFrameworkTests.ClassificationResponse("""{"category":"EXHIBITOR","confidence":0.74}"""))));
-        Assert.AreEqual(Category.OTHER, (await Model(classificationHttp).ClassifyAsync(new("c", "a"), "展位", default)).Category);
+        using var classificationHttp = new HttpClient(new ProtocolHandler(_ => Task.FromResult(AgentFrameworkTests.ClassificationResponse("""{"groupId":"support","confidence":0.74}"""))));
+        var result = await Model(classificationHttp).ClassifyAsync(new("c", "a"), "展位",
+            [new("support", "客服组", "", true, "ANY", [], [], "", [])], default);
+        Assert.AreEqual("support", result.GroupId);
+        Assert.AreEqual(.74, result.Confidence);
     }
 
     /// <summary>

@@ -257,6 +257,7 @@ builder.Services.AddScoped<ConversationRuntime>();
 builder.Services.AddScoped<ConversationAccessService>();
 builder.Services.AddScoped<AccessService>();
 builder.Services.AddScoped<ConfigurationService>();
+builder.Services.AddScoped<GroupRoutingService>();
 builder.Services.AddScoped<ChatNotificationService>();
 builder.Services.AddScoped<CommandJournal>();
 builder.Services.AddScoped<HandoffService>();

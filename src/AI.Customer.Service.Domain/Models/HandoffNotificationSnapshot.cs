@@ -3,7 +3,7 @@ namespace AI.Customer.Service.Domain.Models;
 /// <summary>
 /// 新转人工申请的不可变通知快照；不包含用户资料、外部身份或供应商密钥。
 /// </summary>
-public sealed record HandoffNotificationSnapshot(string Provider, string NotificationCategory,
+public sealed record HandoffNotificationSnapshot(string Provider, string GroupId, string GroupName, long GroupHookVersion,
     string PublicBaseUrl, DateTime RequestedAt, string? Language, string? Summary, string? AiReply,
     string? ContactEmail = null)
 {
@@ -11,7 +11,7 @@ public sealed record HandoffNotificationSnapshot(string Provider, string Notific
     /// 邮箱只用于通知渲染；对象摘要不得记录联系方式。
     /// </summary>
     public override string ToString() =>
-        $"HandoffNotificationSnapshot {{ Provider = {Provider}, NotificationCategory = {NotificationCategory}, ContactEmail = REDACTED }}";
+        $"HandoffNotificationSnapshot {{ Provider = {Provider}, GroupId = {GroupId}, ContactEmail = REDACTED }}";
 }
 
 /// <summary>

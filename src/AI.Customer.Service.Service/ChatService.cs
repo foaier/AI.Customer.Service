@@ -145,7 +145,7 @@ public sealed class ChatService(ConversationRuntime runtime, IConversationReposi
     /// </summary>
     private async Task<ChatEvent> DirectHandoffCardAsync(Scope scope, CancellationToken ct)
     {
-        var category = await handoff.PrepareAsync(scope, ct);
+        var assignment = await handoff.PrepareAsync(scope, ct);
         var calendar = await configuration.CalendarAsync(ct) ?? new CalendarPolicy();
         var window = calendar.Evaluate(clock.GetLocalNow().LocalDateTime);
         var offline = !window.Open;
@@ -158,7 +158,10 @@ public sealed class ChatService(ConversationRuntime runtime, IConversationReposi
                 requestId = Guard.Id("handoff"),
                 conversationId = scope.ConversationId,
                 status = offline ? "OFFLINE_FOLLOWUP_REQUIRED" : "EMAIL_REQUIRED",
-                category = category.Category.ToString(),
+                groupId = assignment.Group.Id,
+                groupName = assignment.Group.Name,
+                assignmentSource = assignment.Classification.Source,
+                usedDefaultGroup = assignment.UsedDefault,
                 nextOpensAt = offline ? window.NextOpensAt : (DateTime?)null,
                 timeZone = calendar.Zone,
                 serviceHours = offline ? new { workingDays = calendar.EffectiveWorkingDays(), slots = calendar.EffectiveSlots() } : null

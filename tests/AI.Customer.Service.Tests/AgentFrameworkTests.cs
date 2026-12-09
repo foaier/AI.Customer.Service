@@ -200,20 +200,22 @@ public sealed class AgentFrameworkTests
     [TestMethod]
     public async Task ClassificationUsesFrameworkAndStrictOutput()
     {
-        var content = """{"category":"EXHIBITOR","confidence":0.9}""";
+        var groups = new[] { new ReceptionGroup("group_exhibitor", "展商组", "展位咨询", true, "ANY", ["展位"], [], "负责展商和展位咨询。", []) };
+        var content = """{"groupId":"group_exhibitor","confidence":0.9}""";
         using var http = new HttpClient(new ProtocolHandler(async request =>
         {
             Assert.AreEqual("session-a", request.Headers.GetValues("X-Session-Id").Single());
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             Assert.AreEqual("json_object", body.RootElement.GetProperty("response_format").GetProperty("type").GetString());
-            StringAssert.Contains(body.RootElement.GetProperty("messages").ToString(), "FINANCE 处理付款、退款、退票、发票和账单");
+            StringAssert.Contains(body.RootElement.GetProperty("messages").ToString(), "AiInstructions");
+            StringAssert.Contains(body.RootElement.GetProperty("messages").ToString(), "MatchKeywords");
             return ClassificationResponse(content);
         }));
-        var result = await Model(http).ClassifyAsync(Input().Scope, "展位咨询", default);
-        Assert.AreEqual(Category.EXHIBITOR, result.Category);
+        var result = await Model(http).ClassifyAsync(Input().Scope, "展位咨询", groups, default);
+        Assert.AreEqual("group_exhibitor", result.GroupId);
         Assert.AreEqual(.9, result.Confidence);
-        content = """{"category":"MEDIA","confidence":0.99,"forgedField":"forged"}""";
-        Assert.AreEqual(Category.OTHER, (await Model(http).ClassifyAsync(Input().Scope, "展位咨询", default)).Category);
+        content = """{"groupId":"group_exhibitor","confidence":0.99,"forgedField":"forged"}""";
+        Assert.AreEqual("INVALID_OUTPUT", (await Model(http).ClassifyAsync(Input().Scope, "展位咨询", groups, default)).Source);
     }
 
     /// <summary>

@@ -17,50 +17,51 @@ namespace AI.Customer.Service.Tests;
 public sealed partial class WorkflowTests
 {
     private const string ChatConfigPath = "/api/customer-service/configuration/chat-notifications";
+    private const string TestGroupId = "group_test_support";
 
     /// <summary>
-    /// 正式 HTTP 覆盖首次保存、兼容键、版本冲突及非法地址，读取不泄露认证参数。
+    /// 动态组 Hook 按组保存并进行版本比较，读取只返回掩码而不泄露机器人凭据。
     /// </summary>
     [TestMethod]
     public async Task ChatNotificationConfigurationIsScopedAndVersioned()
     {
+        await application.ConfigureAsync();
         using var manager = application.Client("agent-a");
         var initial = await GetAsync(manager, ChatConfigPath);
         Assert.AreEqual(0L, initial.GetProperty("version").GetInt64());
         Assert.IsFalse(initial.GetProperty("enabled").GetBoolean());
-        CollectionAssert.AreEquivalent(new[] { "version", "enabled", "deploymentEnabled", "publicBaseUrl", "chatGroup" },
-            initial.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.IsTrue(initial.GetProperty("groups").EnumerateArray().Any(group => group.GetProperty("id").GetString() == TestGroupId));
         await SendAsync(manager, HttpMethod.Put, ChatConfigPath,
-            new { version = 0, chatGroup = new Dictionary<string, string>(), activeProvider = "REMOVED" }, HttpStatusCode.BadRequest);
+            new { version = 0, groupHooks = new Dictionary<string, string?> { ["fixed-finance"] = "finance-hook-123" } }, HttpStatusCode.BadRequest);
         await SendAsync(manager, HttpMethod.Put, ChatConfigPath,
-            new { version = 0, chatGroup = new Dictionary<string, string>(), apiToken = "removed-token" }, HttpStatusCode.BadRequest);
-        var groups = new Dictionary<string, string>
-        {
-            ["EXHIBITOR"] = "sales-hook-123",
-            ["VISITOR"] = "visitor-hook-123",
-            ["MEDIA"] = "finance-hook-123",
-            ["OTHER"] = "other-hook-123"
-        };
-        var saved = await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 0, chatGroup = groups });
-        Assert.AreEqual("finance-hook-123", saved.GetProperty("chatGroup").GetProperty("FINANCE").GetString());
-        Assert.IsFalse(saved.GetProperty("chatGroup").TryGetProperty("MEDIA", out _));
-        Assert.IsFalse(saved.TryGetProperty("authorization", out _));
-        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 0, chatGroup = groups }, HttpStatusCode.Conflict);
-        groups["MEDIA"] = "https://example.invalid/?key=secret";
-        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 1, chatGroup = groups }, HttpStatusCode.BadRequest);
+            new { version = 0, groupHooks = new Dictionary<string, string?> { [TestGroupId] = "https://example.invalid/?key=secret" } }, HttpStatusCode.BadRequest);
+        await SendAsync(manager, HttpMethod.Put, ChatConfigPath,
+            new { version = 0, groupHooks = new Dictionary<string, string?>(), apiToken = "removed-token" }, HttpStatusCode.BadRequest);
+
+        var hooks = new Dictionary<string, string?> { [TestGroupId] = "support-hook-123" };
+        var saved = await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 0, groupHooks = hooks });
+        var group = saved.GetProperty("groups").EnumerateArray().Single(item => item.GetProperty("id").GetString() == TestGroupId);
+        Assert.AreEqual("••••-123", group.GetProperty("maskedHook").GetString());
+        Assert.IsFalse(saved.GetRawText().Contains("support-hook-123", StringComparison.Ordinal));
+        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 0, groupHooks = hooks }, HttpStatusCode.Conflict);
         var reloaded = await GetAsync(manager, ChatConfigPath);
         Assert.AreEqual(saved.GetRawText(), reloaded.GetRawText());
+
+        hooks[TestGroupId] = "";
+        var cleared = await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 1, groupHooks = hooks });
+        Assert.IsFalse(cleared.GetProperty("groups").EnumerateArray().Single(item => item.GetProperty("id").GetString() == TestGroupId)
+            .GetProperty("hookConfigured").GetBoolean());
         using var sameAccount = application.Client("agent-a");
         await GetAsync(sameAccount, ChatConfigPath);
         application.DirectoryPort.Disabled.Add("agent-a");
-        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 1, chatGroup = groups }, HttpStatusCode.Forbidden);
+        await SendAsync(manager, HttpMethod.Put, ChatConfigPath, new { version = 2, groupHooks = hooks }, HttpStatusCode.Forbidden);
     }
 
     /// <summary>
-    /// 保存的财务群真正用于 INTERNAL 投递；总开关、回执和租户边界不能绕过。
+    /// 新申请通知冻结动态客服组和 Hook 版本，接收方变更后旧任务停止投递。
     /// </summary>
     [TestMethod]
-    public async Task SavedChatGroupRoutesNotificationAndRequiresWeComReceipt()
+    public async Task NotificationUsesAssignedDynamicGroupAndRequiresWeComReceipt()
     {
         await application.ConfigureAsync();
         using var manager = application.Client("agent-a");
@@ -69,7 +70,7 @@ public sealed partial class WorkflowTests
             version = 0,
             enabled = true,
             publicBaseUrl = "https://support.example.com",
-            chatGroup = new Dictionary<string, string> { ["SALES"] = "sales-hook-123", ["VISITOR"] = "visitor-hook-123", ["FINANCE"] = "finance-hook-123", ["EMP"] = "other-hook-123" }
+            groupHooks = new Dictionary<string, string?> { [TestGroupId] = "support-hook-123" }
         });
         using var visitor = application.Client();
         var id = await SessionAsync(visitor);
@@ -77,57 +78,38 @@ public sealed partial class WorkflowTests
         await using var scope = application.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<CustomerServiceDbContext>();
         var episode = await db.Set<Episode>().SingleAsync();
-        episode.Category = Category.FINANCE;
-        await db.SaveChangesAsync();
-        var task = new ReliableTask
-        {
-            Id = "test-chat-task",
-            PrincipalId = episode.PrincipalId,
-            ConversationId = id,
-            AssistantConfigId = episode.AssistantConfigId,
-            EpisodeId = episode.Id,
-            Kind = "INTERNAL",
-            EventKey = "remind:" + episode.Id,
-            Payload = "{}"
-        };
-        db.Add(task);
-        await db.SaveChangesAsync();
-        db.Entry(task).State = EntityState.Detached;
-        var tasks = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        Assert.AreEqual(0, (await tasks.DueAsync([], DateTime.Now, 100, default)).Count);
-        Assert.AreEqual(2, (await tasks.DueAsync([], DateTime.Now, 100, default, includeConfiguredChatGroups: true)).Count);
+        Assert.AreEqual(TestGroupId, episode.GroupId);
+        var task = await db.Set<ReliableTask>().SingleAsync(item => item.Kind == "HANDOFF_NOTIFY");
         var accepted = false;
         var sent = 0;
         using var http = new HttpClient(new ChatHandler(async request =>
         {
             sent++;
-            Assert.AreEqual("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=finance-hook-123", request.RequestUri!.AbsoluteUri);
+            Assert.AreEqual("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=support-hook-123", request.RequestUri!.AbsoluteUri);
             Assert.IsNull(request.Headers.Authorization);
             Assert.AreEqual(task.EventKey, request.Headers.GetValues("Idempotency-Key").Single());
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
-            StringAssert.Contains(payload.RootElement.GetProperty("text").GetProperty("content").GetString(), id);
+            StringAssert.Contains(payload.RootElement.GetProperty("text").GetProperty("content").GetString(), "测试客服组");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(accepted ? "{\"errcode\":0}" : "{\"errcode\":40014}") };
         }));
-        var options = new NotificationOptions { Enabled = true, Authorization = "must-not-leak" };
-        var adapter = new NotificationHttpAdapter(http, Options.Create(options),
+        var adapter = new NotificationHttpAdapter(http, Options.Create(new NotificationOptions { Enabled = true }),
             scope.ServiceProvider.GetRequiredService<IConfigurationRepository>(), scope.ServiceProvider.GetRequiredService<IReceptionRepository>());
         await Assert.ThrowsExactlyAsync<NotificationDeliveryException>(() => adapter.SendAsync(task, default));
         accepted = true;
         await adapter.SendAsync(task, default);
         var settings = await db.Set<ChatNotificationConfiguration>().SingleAsync();
-        settings.Enabled = false;
+        settings.GroupHooks[TestGroupId] = new("next-hook-123", settings.GroupHooks[TestGroupId].Version + 1);
         await db.SaveChangesAsync();
-        await Assert.ThrowsExactlyAsync<NotificationDeliveryException>(() => adapter.SendAsync(task, default));
-        settings.Enabled = true;
-        await db.SaveChangesAsync();
+        var changed = await Assert.ThrowsExactlyAsync<NotificationDeliveryException>(() => adapter.SendAsync(task, default));
+        Assert.AreEqual("GROUP_HOOK_CHANGED", changed.Code);
         Assert.AreEqual(2, sent);
-        db.Remove(await db.Set<ChatNotificationConfiguration>().SingleAsync());
-        await db.SaveChangesAsync();
-        Assert.AreEqual(0, (await tasks.DueAsync([], DateTime.Now, 100, default, includeConfiguredChatGroups: true)).Count);
     }
 
     private sealed class ChatHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
+        /// <summary>
+        /// 将机器人请求交给当前测试提供的可控接收端。
+        /// </summary>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
     }
 }

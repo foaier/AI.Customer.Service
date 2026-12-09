@@ -103,6 +103,10 @@ public interface IConversationRepository
 public interface IReceptionRepository
 {
     /// <summary>
+    /// 检查指定组内客服是否仍认领着未结束接待。
+    /// </summary>
+    Task<bool> HasActiveReceptionAsync(string groupId, string accountId, CancellationToken ct);
+    /// <summary>
     /// 读取完整范围内最新周期，无记录保持空。
     /// </summary>
     Task<Episode?> LatestAsync(Scope scope, CancellationToken ct);
@@ -295,7 +299,7 @@ public interface ITaskRepository
     /// <summary>
     /// 在领取前过滤已启用通道，未启用通道不消耗尝试。
     /// </summary>
-    Task<List<ReliableTask>> DueAsync(IReadOnlyCollection<string> kinds, DateTime now, int limit, CancellationToken ct, bool includeConfiguredChatGroups = false);
+    Task<List<ReliableTask>> DueAsync(IReadOnlyCollection<string> kinds, DateTime now, int limit, CancellationToken ct, bool includePersistedNotifications = false);
     /// <summary>
     /// 查询某组织的任务用于指标和人工恢复。
     /// </summary>
