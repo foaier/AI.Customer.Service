@@ -35,6 +35,9 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
     const assistantId = assistant.assistantConfigId || assistant.configId || assistant.id;
     const query = `assistantConfigId=${encodeURIComponent(assistantId)}`;
     const [items, setItems] = useState<Followup[]>([]);
+    const [page, setPage] = useState(1);
+    const [hasMore, setHasMore] = useState(false);
+    const listGeneration = useRef(0);
     const [selected, setSelected] = useState<Followup | null>(null);
     const [form, setForm] = useState<FollowupFormState | undefined>(undefined);
     const [reply, setReply] = useState<ReplyState | null>(null);
@@ -52,24 +55,36 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
     const replySubmitted = Boolean(reply && reply.state !== "OPEN");
 
     const loadItems = useCallback(async () => {
+        const generation = ++listGeneration.current;
         setLoading(true);
         try {
-            const result = await request<Followup[]>(`/customer-service/agents/followups?${query}`);
-            setItems(Array.isArray(result) ? result : []);
+            const result = await request<{ followups: Followup[]; hasMore: boolean }>(
+                `/customer-service/agents/followups?${query}&page=${page}&size=50`,
+            );
+            if (generation !== listGeneration.current) return;
+            if (page > 1 && result.followups.length === 0) {
+                setPage(page - 1);
+                return;
+            }
+            setItems(result.followups);
+            setHasMore(result.hasMore);
             setError("");
         } catch (reason) {
-            setError(reason instanceof Error ? reason.message : "邮件工单读取失败");
+            if (generation === listGeneration.current)
+                setError(reason instanceof Error ? reason.message : "邮件工单读取失败");
         } finally {
-            setLoading(false);
+            if (generation === listGeneration.current) setLoading(false);
         }
-    }, [query]);
+    }, [query, page]);
 
     useEffect(() => {
         void loadItems();
         return () => {
-            advanceGeneration(selectionGeneration);
+            advanceGeneration(listGeneration);
         };
     }, [loadItems]);
+
+    useEffect(() => () => advanceGeneration(selectionGeneration), []);
 
     useEffect(() => {
         let refresh = 0;
@@ -163,7 +178,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                     expectedVersion: form.version || selected.version,
                 },
             );
-            setNotice("留言已认领，仅当前客服可以读取访客联系方式和正文。");
+            setNotice("留言已认领，可以读取正文并回复访客。");
             await select({
                 ...selected,
                 state: claimed.state,
@@ -271,7 +286,12 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
             {error && (
                 <div className="page-alert" role="alert">
                     {error}
-                    <button className="icon-button" type="button" aria-label="关闭错误提示" onClick={() => setError("")}>
+                    <button
+                        className="icon-button"
+                        type="button"
+                        aria-label="关闭错误提示"
+                        onClick={() => setError("")}
+                    >
                         <X size={16} />
                     </button>
                 </div>
@@ -292,6 +312,25 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                         <span className="queue-count">{items.length}</span>
                     </div>
                     <div className="followup-list">
+                        <nav className="queue-panel-head" aria-label="邮件工单分页">
+                            <button
+                                type="button"
+                                className="button button--quiet"
+                                disabled={loading || page === 1}
+                                onClick={() => setPage(page - 1)}
+                            >
+                                上一页
+                            </button>
+                            <span>第 {page} 页</span>
+                            <button
+                                type="button"
+                                className="button button--quiet"
+                                disabled={loading || !hasMore}
+                                onClick={() => setPage(page + 1)}
+                            >
+                                下一页
+                            </button>
+                        </nav>
                         {loading && items.length === 0 && (
                             <div className="thread-loading" role="status">
                                 <span className="loader" /> 正在读取工单
@@ -348,7 +387,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                 <FileText size={25} />
                             </div>
                             <h2>选择一张工单</h2>
-                            <p>认领前只展示工单摘要，联系方式和正文会在认领后开放。</p>
+                            <p>认领前展示工单摘要及联系方式，认领后可查看留言正文并回复。</p>
                         </div>
                     ) : (
                         <>
@@ -392,7 +431,7 @@ export default function Followups({ assistant }: { assistant: Assistant }) {
                                         </span>
                                         <div>
                                             <strong>认领后查看留言</strong>
-                                            <span>尚未认领时不会加载访客邮箱及留言正文。</span>
+                                            <span>认领后可查看访客留言正文并回复。</span>
                                         </div>
                                         <button
                                             className="button button--primary"

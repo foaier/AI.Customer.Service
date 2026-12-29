@@ -21,6 +21,7 @@ services:
       Authentication__Scope: ${AI_CUSTOMER_SERVICE_AUTH_SCOPE:-openid profile}
       LocalAuthentication__Enabled: ${AI_CUSTOMER_SERVICE_LOCAL_LOGIN:-true}
       LocalAuthentication__AccountId: local-test-admin
+      Authentication__ManagerAccountIds__0: ${AI_CUSTOMER_SERVICE_MANAGER_ACCOUNT_ID:-local-test-admin}
       Assistants__Items__0__Id: local-test-assistant
       Assistants__Items__0__Name: Docker 测试助手
       Assistants__Items__0__Language: zh-CN

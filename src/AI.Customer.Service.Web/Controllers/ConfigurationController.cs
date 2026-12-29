@@ -11,13 +11,21 @@ namespace AI.Customer.Service.Web.Controllers;
 /// <summary>
 /// 组织分组、正式日历及外部候选目录 HTTP Adapter。
 /// </summary>
-/// <param name="request"> 组织设置权限 </param>
+/// <param name="request">
+/// 组织设置权限
+/// </param>
 /// <param name="configuration">
 /// 本地配置应用端口
 /// </param>
-/// <param name="accounts"> 外部账号只读目录 </param>
-/// <param name="routing"> 动态客服组识别和分配 </param>
-/// <param name="access"> 可信助手范围 </param>
+/// <param name="accounts">
+/// 外部账号只读目录
+/// </param>
+/// <param name="routing">
+/// 动态客服组识别和分配
+/// </param>
+/// <param name="access">
+/// 可信助手范围
+/// </param>
 /// <param name="notifications">
 /// 企业微信推送开关与群配置。
 /// </param>
@@ -31,7 +39,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> Get(CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(RoutingView(await configuration.GetAsync(Actor, ct)));
+        return Success(RoutingView(await configuration.GetAsync(ct)));
     }
 
     /// <summary>
@@ -41,7 +49,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> Save(RoutingCommand command, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(RoutingView(await configuration.SaveAsync(Actor, command, ct)));
+        return Success(RoutingView(await configuration.SaveAsync(command, ct)));
     }
 
     /// <summary>
@@ -52,8 +60,8 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> ChatNotification(CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        var settings = await notifications.GetAsync(Actor, ct);
-        var routing = await configuration.GetAsync(Actor, ct);
+        var settings = await notifications.GetAsync(ct);
+        var routing = await configuration.GetAsync(ct);
         return Success(notifications.View(settings, routing.Groups));
     }
 
@@ -65,8 +73,8 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> SaveChatNotification(ChatNotificationCommand command, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        var settings = await notifications.SaveAsync(Actor, command, ct);
-        var routing = await configuration.GetAsync(Actor, ct);
+        var settings = await notifications.SaveAsync(command, ct);
+        var routing = await configuration.GetAsync(ct);
         return Success(notifications.View(settings, routing.Groups));
     }
 
@@ -77,7 +85,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> TestGroupNotification(string groupId, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        await notifications.TestGroupAsync(Actor, groupId, ct);
+        await notifications.TestGroupAsync(groupId, ct);
         return Success(new { sent = true });
     }
 
@@ -88,7 +96,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> NotificationDeliveries(string groupId, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(await notifications.DeliveriesAsync(Actor, groupId, ct));
+        return Success(await notifications.DeliveriesAsync(groupId, ct));
     }
 
     /// <summary>
@@ -130,16 +138,20 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> Preview(RoutingPreview command, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        var assistant = access.RequireAssistant(Actor, command.AssistantConfigId);
+        var assistant = access.RequireAssistant(command.AssistantConfigId);
         var scope = new Scope("preview", assistant.Id);
-        var config = await configuration.GetAsync(Actor, ct);
+        var config = await configuration.GetAsync(ct);
         if (command.Groups is not null || command.Route is not null)
         {
-            var groups = command.Groups;
-            var route = command.Route;
-            ValidatePreviewDraft(groups, route, assistant.Id);
-            config.Groups = groups!;
-            config.Routes = config.Routes.Where(item => item.AssistantConfigId != assistant.Id).Append(route!).ToList();
+            if (command.Groups is null || command.Route is null || command.Route.AssistantConfigId != assistant.Id)
+                throw BusinessException.Invalid("测试配置必须同时提供客服组和当前助手路由");
+            configuration.ValidateRouting(new RoutingCommand(config.Version, command.Groups, [command.Route]));
+            config = new RoutingConfiguration
+            {
+                Version = config.Version,
+                Groups = command.Groups,
+                Routes = [command.Route]
+            };
         }
         var result = await routing.ResolveAsync(config, scope, Guard.Text(command.Context?.Trim(), "上下文", 16000), ct);
         return Success(new
@@ -151,28 +163,6 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
             usedDefaultGroup = result.UsedDefault,
             configVersion = config.Version
         });
-    }
-
-    /// <summary>
-    /// 校验未保存的路由预览草稿，确保候选组和默认组均可安全参与分配。
-    /// </summary>
-    private static void ValidatePreviewDraft(List<ReceptionGroup>? groups, AssistantRoute? route, string assistantId)
-    {
-        if (groups is null || route is null || groups.Count is < 1 or > 500 || route.AssistantConfigId != assistantId ||
-            route.GroupIds is null || route.GroupIds.Count is < 1 or > 500 ||
-            route.GroupIds.Distinct(StringComparer.Ordinal).Count() != route.GroupIds.Count ||
-            string.IsNullOrWhiteSpace(route.DefaultGroupId) || !route.GroupIds.Contains(route.DefaultGroupId) ||
-            groups.Any(group => group is null || group.Members is null || group.MatchKeywords is null || group.ExcludedKeywords is null ||
-                string.IsNullOrWhiteSpace(group.Id) || group.Id.Length > 64 || string.IsNullOrWhiteSpace(group.Name) || group.Name.Length > 128 ||
-                group.Description is null || group.Description.Length > 500 || group.AiInstructions is null || group.AiInstructions.Length > 4000 ||
-                group.MatchMode is not ("ANY" or "ALL") || group.MatchKeywords.Count > 100 || group.ExcludedKeywords.Count > 100 ||
-                group.MatchKeywords.Concat(group.ExcludedKeywords).Any(keyword => string.IsNullOrWhiteSpace(keyword) || keyword.Trim().Length > 64) ||
-                group.Members.Count > 1000 || group.Members.Any(member => member is null || string.IsNullOrWhiteSpace(member.AccountId))) ||
-            groups.Select(group => group.Id).Distinct(StringComparer.Ordinal).Count() != groups.Count ||
-            route.GroupIds.Any(id => !groups.Any(group => group.Id == id && group.Enabled && group.Members.Count > 0)))
-        {
-            throw BusinessException.Invalid("测试配置必须包含有效组成员和默认接待组");
-        }
     }
 
     /// <summary>
@@ -192,7 +182,7 @@ public sealed class ConfigurationController(RequestAccess request, Configuration
     public async Task<object> SaveCalendar(CalendarCommand command, CancellationToken ct)
     {
         await RequestAccess.ManagerAsync(ct);
-        return Success(CalendarView(await configuration.SaveCalendarAsync(Actor, command, ct)));
+        return Success(CalendarView(await configuration.SaveCalendarAsync(command, ct)));
     }
 
     /// <summary>

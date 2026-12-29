@@ -9,15 +9,29 @@ using AI.Customer.Service.Domain.Ports;
 namespace AI.Customer.Service.Service;
 
 /// <summary>
-/// 留言提交、原工单认领和最终回复编排，不向未认领客服开放正文或邮箱。
+/// 留言提交、原工单认领和最终回复编排，不向未认领客服开放留言正文。
 /// </summary>
-/// <param name="repository"> 工单 owner。 </param>
-/// <param name="reception"> 原接待周期 owner。 </param>
-/// <param name="waitingService"> 等待状态端口。 </param>
-/// <param name="transactions"> 共享事务。 </param>
-/// <param name="access"> 当前成员准入。 </param>
-/// <param name="journal"> 不可变回执和可靠任务。 </param>
-/// <param name="tasks"> 投递状态端口。 </param>
+/// <param name="repository">
+/// 工单 owner。
+/// </param>
+/// <param name="reception">
+/// 原接待周期 owner。
+/// </param>
+/// <param name="waitingService">
+/// 等待状态端口。
+/// </param>
+/// <param name="transactions">
+/// 共享事务。
+/// </param>
+/// <param name="access">
+/// 当前成员准入。
+/// </param>
+/// <param name="journal">
+/// 不可变回执和可靠任务。
+/// </param>
+/// <param name="tasks">
+/// 投递状态端口。
+/// </param>
 /// <param name="clock">
 /// 本地时钟。
 /// </param>
@@ -83,20 +97,22 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
     }
 
     /// <summary>
-    /// 待办列表只显示摘要，不返回留言内容及邮箱。
+    /// 分页返回可处理工单的联系信息和查看状态，不返回留言正文。
     /// </summary>
-    public async Task<object> QueueAsync(Actor actor, string assistant, CancellationToken ct)
+    public async Task<object> QueueAsync(Actor actor, string assistant, int page, int size, CancellationToken ct)
     {
+        if (page < 1 || size is < 1 or > 100 || page > int.MaxValue / size)
+            throw BusinessException.Invalid("工单页码或页大小无效");
         var groups = await access.GroupsAsync(actor, ct);
-        var values = await repository.QueueAsync(assistant, groups, ct);
+        var batch = await repository.QueueAsync(assistant, groups, actor.AccountId, (page - 1) * size, size + 1, ct);
+        var values = batch.Take(size).ToList();
+        var contacts = await reception.ContactsAsync(values.Select(form => form.EpisodeId).ToArray(), ct);
         var ids = values.Where(x => x.Origin == "FORM").Select(x => x.EpisodeId).ToArray();
         var seen = await repository.SeenEpisodeIdsAsync(ids, actor.AccountId, ct);
-        var allClosed = await repository.ClosedEpisodeIdsAsync(values.Select(x => x.EpisodeId).ToArray(), ct);
-        var visible = values.Where(x => (x.State == "OPEN" || x.AssignedTo == actor.AccountId) && !allClosed.Contains(x.EpisodeId)).ToArray();
-        var result = new List<object>(visible.Length);
-        foreach (var x in visible)
+        var result = new List<object>(values.Count);
+        foreach (var x in values)
         {
-            var waiting = await reception.WaitingAsync(x.Scope, x.EpisodeId, ct);
+            contacts.TryGetValue(x.EpisodeId, out var contact);
             result.Add(new
             {
                 x.Scope,
@@ -106,14 +122,14 @@ public sealed class FollowupService(IFollowupRepository repository, IReceptionRe
                 x.Version,
                 x.AssignedTo,
                 x.SubmittedAt,
-                contactEmail = waiting?.Email,
+                contactEmail = contact?.Email,
                 contactName = x.ContactName,
                 hasSubmittedForm = x.Origin == "FORM",
                 hasUnseen = x.Origin == "FORM" && !seen.Contains(x.EpisodeId),
                 formState = x.Origin == "FORM" ? x.State : null
             });
         }
-        return new { followups = result };
+        return new { followups = result, page, size, hasMore = batch.Count > size };
     }
 
     /// <summary>

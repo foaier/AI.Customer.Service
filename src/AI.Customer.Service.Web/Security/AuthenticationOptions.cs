@@ -26,6 +26,10 @@ public sealed class AuthenticationOptions
     /// </summary>
     public string AccountClaim { get; set; } = "accountId";
     /// <summary>
+    /// 可管理客服配置及导出全部会话的账号白名单；空数组拒绝所有管理操作。
+    /// </summary>
+    public string[] ManagerAccountIds { get; set; } = [];
+    /// <summary>
     /// OIDC 浏览器客户端 ID，默认空；需注册本项目回调地址。
     /// </summary>
     public string ClientId { get; set; } = "";

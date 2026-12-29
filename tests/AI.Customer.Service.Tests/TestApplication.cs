@@ -125,6 +125,7 @@ public sealed class TestApplication : WebApplicationFactory<Program>
             ["Database:ConnectionString"] = "Data Source=" + Path.Combine(directory, "test.db"),
             ["Authentication:Issuer"] = "tests",
             ["Authentication:Audience"] = "tests",
+            ["Authentication:ManagerAccountIds:0"] = "agent-a",
             ["Authentication:SigningKey"] = SigningKey,
             ["Realtime:VisitorTicket:SigningKey"] = VisitorTicketSigningKeyOverride ?? VisitorTicketSigningKey,
             ["Quartz:Owner:Enabled"] = QuartzOwnerEnabled.ToString(),
@@ -364,16 +365,33 @@ public sealed class TestClock : TimeProvider
 public sealed class TestDirectory : IAccountDirectory
 {
     /// <summary>
+    /// 在账号查询前暂停或记录调用，用于确定性重现保存配置与认领之间的并发。
+    /// </summary>
+    public Func<string, CancellationToken, Task>? BeforeRequire { get; set; }
+    /// <summary>
+    /// 模拟用户中心暂时不可用，权限复核应暂停并允许恢复。
+    /// </summary>
+    public bool Unavailable { get; set; }
+    /// <summary>
+    /// 记录每个账号的校验次数，用于验证同一事件多连接去重。
+    /// </summary>
+    public ConcurrentDictionary<string, int> Calls { get; } = new();
+    /// <summary>
     /// 模拟外部账号禁用名单。
     /// </summary>
     public HashSet<string> Disabled { get; } = [];
     /// <summary>
     /// 仅允许固定测试租户组织中未被禁用的预设账号，并返回测试用权威名称。
     /// </summary>
-    public Task<Member> RequireAsync(string account, CancellationToken ct) =>
-        !Disabled.Contains(account) && account is "agent-a" or "agent-b" or "visitor"
-            ? Task.FromResult(new Member(account, "权威名称-" + account))
+    public async Task<Member> RequireAsync(string account, CancellationToken ct)
+    {
+        Calls.AddOrUpdate(account, 1, (_, count) => count + 1);
+        if (BeforeRequire is not null) await BeforeRequire(account, ct);
+        if (Unavailable) throw BusinessException.Unavailable("测试用户中心暂不可用");
+        return !Disabled.Contains(account) && account is "agent-a" or "agent-b" or "visitor"
+            ? new Member(account, "权威名称-" + account)
             : throw BusinessException.Forbidden("外部账号未启用");
+    }
     /// <summary>
     /// 返回固定的单页测试人员组，用于隔离真实用户中心依赖。
     /// </summary>
@@ -391,6 +409,14 @@ public sealed class TestDirectory : IAccountDirectory
 /// </summary>
 public sealed class TestModel : IChatModel
 {
+    /// <summary>
+    /// 记录实际送入模型的候选组，验证排除词不能被模型结果绕过。
+    /// </summary>
+    public string[] CandidateIds { get; private set; } = [];
+    /// <summary>
+    /// 返回指定分类结果，默认模拟低置信降级。
+    /// </summary>
+    public Classification ClassificationResult { get; set; } = new(null, 0, "TEST_FALLBACK");
     /// <summary>
     /// 记录语义分类调用次数，验证明确关键词优先和低置信默认组降级。
     /// </summary>
@@ -429,7 +455,8 @@ public sealed class TestModel : IChatModel
     public Task<Classification> ClassifyAsync(Scope scope, string context, IReadOnlyList<ReceptionGroup> groups, CancellationToken ct)
     {
         ClassificationCalls++;
-        return Task.FromResult(new Classification(null, 0, "TEST_FALLBACK"));
+        CandidateIds = groups.Select(group => group.Id).ToArray();
+        return Task.FromResult(ClassificationResult);
     }
 }
 

@@ -8,10 +8,18 @@ namespace AI.Customer.Service.Service;
 /// <summary>
 /// 统一认证后准入，外部账号核验在事务外，本地成员权限在事务内重新读取。
 /// </summary>
-/// <param name="accounts"> 用户中心只读端口。 </param>
-/// <param name="configuration"> 本地业务组仓储。 </param>
-/// <param name="assistants"> 可信助手注册表。 </param>
-/// <param name="runtime"> Conversation owner 的范围端口。 </param>
+/// <param name="accounts">
+/// 用户中心只读端口。
+/// </param>
+/// <param name="configuration">
+/// 本地业务组仓储。
+/// </param>
+/// <param name="assistants">
+/// 可信助手注册表。
+/// </param>
+/// <param name="runtime">
+/// Conversation owner 的范围端口。
+/// </param>
 public sealed class AccessService(IAccountDirectory accounts, IConfigurationRepository configuration, IAssistantRegistry assistants, ConversationRuntime runtime)
 {
     /// <summary>
@@ -26,7 +34,7 @@ public sealed class AccessService(IAccountDirectory accounts, IConfigurationRepo
     /// </summary>
     public async Task RequireAgentAsync(Actor actor, string assistant, CancellationToken ct)
     {
-        RequireAssistant(actor, assistant);
+        RequireAssistant(assistant);
         await RequireAccountAsync(actor, ct);
         _ = await GroupsAsync(actor, ct);
     }
@@ -95,13 +103,9 @@ public sealed class AccessService(IAccountDirectory accounts, IConfigurationRepo
     }
 
     /// <summary>
-    /// 校验助手的可信租户和目标组织，不信任 URL 中的组织字段。
+    /// 确认助手已在服务端注册，返回其可信配置。
     /// </summary>
-    public AssistantDefinition RequireAssistant(Actor actor, string assistant)
-    {
-        var value = assistants.Require(assistant);
-        return value;
-    }
+    public AssistantDefinition RequireAssistant(string assistant) => assistants.Require(assistant);
 
     /// <summary>
     /// 访客从持久会话解析完整范围，客户端不能指定归属。
@@ -110,16 +114,16 @@ public sealed class AccessService(IAccountDirectory accounts, IConfigurationRepo
         (await runtime.VisitorAsync(actor, conversation, ct)).Scope;
 
     /// <summary>
-    /// 客服按目标组织读取持久范围，后续仍需冻结组及认领校验。
+    /// 根据持久会话确认助手范围；调用方仍须核验客服组及认领权限。
     /// </summary>
-    public async Task<Scope> AgentScopeAsync(Actor actor, string conversation, IConversationRepository conversations, CancellationToken ct)
+    public async Task<Scope> AgentScopeAsync(string conversation, IConversationRepository conversations, CancellationToken ct)
     {
         var value = await conversations.FindAsync(conversation, ct);
         if (value is null)
         {
             throw BusinessException.Forbidden("会话不存在");
         }
-        RequireAssistant(actor, value.AssistantConfigId);
+        RequireAssistant(value.AssistantConfigId);
         return value.Scope;
     }
 }

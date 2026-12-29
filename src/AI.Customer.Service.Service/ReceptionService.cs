@@ -12,16 +12,30 @@ namespace AI.Customer.Service.Service;
 /// <summary>
 /// 认领、结束、取消和改派短事务，先复核权限再处理幂等回执。
 /// </summary>
-/// <param name="repository"> 接待 owner。 </param>
-/// <param name="configuration"> 组织级运行与配置 owner。 </param>
-/// <param name="transactions"> 跨 owner 共享事务。 </param>
-/// <param name="runtime"> Conversation 回复权端口。 </param>
-/// <param name="access"> 当前成员权限。 </param>
-/// <param name="journal"> 回执及审计事实。 </param>
+/// <param name="repository">
+/// 接待 owner。
+/// </param>
+/// <param name="configuration">
+/// 组织级运行与配置 owner。
+/// </param>
+/// <param name="transactions">
+/// 跨 owner 共享事务。
+/// </param>
+/// <param name="runtime">
+/// Conversation 回复权端口。
+/// </param>
+/// <param name="access">
+/// 当前成员权限。
+/// </param>
+/// <param name="journal">
+/// 回执及审计事实。
+/// </param>
 /// <param name="clock">
 /// 本地时钟。
 /// </param>
-/// <param name="options"> 同组织容量。 </param>
+/// <param name="options">
+/// 同组织容量。
+/// </param>
 public sealed class ReceptionService(IReceptionRepository repository, IConfigurationRepository configuration, IUnitOfWork transactions,
     ConversationRuntime runtime, AccessService access, CommandJournal journal, TimeProvider clock, IOptions<CustomerServiceOptions> options)
 {
@@ -31,12 +45,6 @@ public sealed class ReceptionService(IReceptionRepository repository, IConfigura
     public async Task<Episode> RequireAsync(Scope scope, string? episode, CancellationToken ct) =>
         (episode is null ? await repository.LatestAsync(scope, ct) : await repository.EpisodeAsync(scope, episode, ct))
         ?? throw BusinessException.Forbidden("人工周期不存在或不可访问");
-
-    /// <summary>
-    /// 当前成员只读待接单及本人进行中的接待。
-    /// </summary>
-    public async Task<List<Episode>> QueueAsync(Actor actor, string assistant, CancellationToken ct) =>
-        await repository.QueueAsync(assistant, await access.GroupsAsync(actor, ct), actor.AccountId, ct);
 
     /// <summary>
     /// 当前客服按完成时间倒序查询本人仍有组权限的历史接待。
@@ -236,8 +244,16 @@ public sealed class ReceptionService(IReceptionRepository repository, IConfigura
 /// <summary>
 /// 本人已完成接待的安全分页结果。
 /// </summary>
-/// <param name="Page"> 当前页码。 </param>
-/// <param name="Size"> 每页数量。 </param>
-/// <param name="HasMore"> 是否还有下一页。 </param>
-/// <param name="Episodes"> 当前页接待周期。 </param>
+/// <param name="Page">
+/// 当前页码。
+/// </param>
+/// <param name="Size">
+/// 每页数量。
+/// </param>
+/// <param name="HasMore">
+/// 是否还有下一页。
+/// </param>
+/// <param name="Episodes">
+/// 当前页接待周期。
+/// </param>
 public sealed record CompletedReceptionPage(int Page, int Size, bool HasMore, IReadOnlyList<Episode> Episodes);

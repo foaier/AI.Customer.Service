@@ -11,48 +11,45 @@ namespace AI.Customer.Service.Service;
 /// <summary>
 /// 本地业务分组及日历的配置编排，不维护用户中心账号主数据。
 /// </summary>
-/// <param name="repository"> 配置 owner。 </param>
+/// <param name="repository">
+/// 配置 owner。
+/// </param>
 /// <param name="receptions">
 /// 校验组成员移除时是否仍负责未结束接待。
 /// </param>
-/// <param name="transactions"> 共享本地事务。 </param>
-/// <param name="accounts"> 事务外核验账号。 </param>
-/// <param name="access"> 统一准入。 </param>
-/// <param name="options"> 部署默认规则。 </param>
-public sealed class ConfigurationService(IConfigurationRepository repository, IReceptionRepository receptions, IUnitOfWork transactions,
+/// <param name="followups">
+/// 校验组成员移除时是否仍负责未结案的邮件工单。
+/// </param>
+/// <param name="transactions">
+/// 共享本地事务。
+/// </param>
+/// <param name="accounts">
+/// 事务外核验账号。
+/// </param>
+/// <param name="access">
+/// 统一准入。
+/// </param>
+/// <param name="options">
+/// 部署默认规则。
+/// </param>
+public sealed class ConfigurationService(IConfigurationRepository repository, IReceptionRepository receptions, IFollowupRepository followups, IUnitOfWork transactions,
     IAccountDirectory accounts, AccessService access, IOptions<CustomerServiceOptions> options)
 {
     /// <summary>
     /// 未保存只读返回空配置，必须由管理员创建客服组后才能接收人工申请。
     /// </summary>
-    public async Task<RoutingConfiguration> GetAsync(Actor actor, CancellationToken ct) =>
+    public async Task<RoutingConfiguration> GetAsync(CancellationToken ct) =>
         await repository.RoutingAsync(ct) ?? Defaults();
 
     /// <summary>
     /// 核验全部外部账号后，在短事务内整体 CAS 保存组及路由。
     /// </summary>
-    public async Task<RoutingConfiguration> SaveAsync(Actor actor, RoutingCommand command, CancellationToken ct)
+    public async Task<RoutingConfiguration> SaveAsync(RoutingCommand command, CancellationToken ct)
     {
-        ValidateRouting(actor, command);
-        var existing = await repository.RoutingAsync(ct);
-        if (existing is not null && existing.Groups.Any(old => command.Groups.All(group => group.Id != old.Id)))
-        {
-            throw BusinessException.Invalid("客服组不能直接删除，请停止接单并归档，以保留历史分组和通知记录");
-        }
+        ValidateRouting(command);
         var verified = new List<ReceptionGroup>();
         foreach (var group in command.Groups)
         {
-            var old = existing?.Groups.SingleOrDefault(value => value.Id == group.Id);
-            if (old is not null)
-            {
-                var removed = old.Members.Select(member => member.AccountId)
-                    .Except(group.Members.Select(member => member.AccountId), StringComparer.Ordinal);
-                foreach (var account in removed)
-                {
-                    if (await receptions.HasActiveReceptionAsync(group.Id, account, ct))
-                        throw BusinessException.Conflict("客服仍负责未结束接待，请先结束或改派后再移除成员");
-                }
-            }
             var members = new List<Member>();
             foreach (var member in group.Members)
             {
@@ -66,6 +63,19 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IR
             if ((value?.Version ?? 0) != command.Version)
             {
                 throw BusinessException.Conflict("分组路由配置版本已变化");
+            }
+            foreach (var old in value?.Groups ?? [])
+            {
+                var replacement = verified.SingleOrDefault(group => group.Id == old.Id)
+                    ?? throw BusinessException.Invalid("客服组不能直接删除，请停止接单并归档，以保留历史分组和通知记录");
+                var removed = old.Members.Select(member => member.AccountId)
+                    .Except(replacement.Members.Select(member => member.AccountId), StringComparer.Ordinal);
+                foreach (var account in removed)
+                {
+                    if (await receptions.HasActiveReceptionAsync(old.Id, account, ct) ||
+                        await followups.HasAssignedWorkAsync(old.Id, account, ct))
+                        throw BusinessException.Conflict("客服仍负责未结束接待或未结案邮件工单，请先处理完成再移除成员");
+                }
             }
             if (value is null)
             {
@@ -98,10 +108,9 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IR
     /// <summary>
     /// 整体保存组织日历，改变业务规则时强制更换业务版本。
     /// </summary>
-    public Task<CalendarPolicy> SaveCalendarAsync(Actor actor, CalendarCommand command, CancellationToken ct)
+    public Task<CalendarPolicy> SaveCalendarAsync(CalendarCommand command, CancellationToken ct)
     {
         var draft = ToCalendar(command);
-        draft.Validate();
         return transactions.ExecuteAsync(async () =>
         {
             var current = await repository.CalendarAsync(ct);
@@ -173,14 +182,15 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IR
         };
 
     /// <summary>
-    /// 检查动态组、关键词、成员唯一性及助手分配范围，不允许外部目录组越权成为本地组。
+    /// 为保存和预览统一校验组、关键词、成员唯一性及助手分配范围，不访问外部账号目录。
     /// </summary>
-    private void ValidateRouting(Actor actor, RoutingCommand command)
+    public void ValidateRouting(RoutingCommand command)
     {
         if (command.Version < 0 || command.Groups is null || command.Routes is null || command.Groups.Count > 500 ||
             command.Groups.Any(g => g is null || g.Members is null || g.MatchKeywords is null ||
                 g.ExcludedKeywords is null || g.Description is null || g.Name is null || g.AiInstructions is null || g.MatchMode is null) ||
-            command.Groups.Select(g => g.Id).Distinct().Count() != command.Groups.Count || command.Routes.Count > 1000)
+            command.Groups.Select(g => g.Id).Distinct().Count() != command.Groups.Count ||
+            command.Routes.Count > 1000 || command.Routes.Any(route => route is null))
         {
             throw BusinessException.Invalid("客服组或助手路由配置无效");
         }
@@ -191,8 +201,9 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IR
             if (group.Description.Length > 500 || group.AiInstructions.Length > 4000 ||
                 group.MatchMode is not ("ANY" or "ALL") || group.MatchKeywords.Count > 100 || group.ExcludedKeywords.Count > 100 ||
                 group.MatchKeywords.Concat(group.ExcludedKeywords).Any(x => string.IsNullOrWhiteSpace(x) || x.Trim().Length > 64) ||
-                group.MatchKeywords.Concat(group.ExcludedKeywords).Distinct(StringComparer.OrdinalIgnoreCase).Count() !=
+                group.MatchKeywords.Concat(group.ExcludedKeywords).Select(keyword => keyword.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() !=
                     group.MatchKeywords.Count + group.ExcludedKeywords.Count || group.Members.Count > 1000 ||
+                group.Members.Any(member => member is null || string.IsNullOrWhiteSpace(member.AccountId) || member.AccountId.Length > 128) ||
                 group.Members.Select(m => m.AccountId).Distinct().Count() != group.Members.Count)
             {
                 throw BusinessException.Invalid("客服组规则、成员或组状态超出有效范围");
@@ -204,7 +215,7 @@ public sealed class ConfigurationService(IConfigurationRepository repository, IR
         }
         foreach (var route in command.Routes)
         {
-            access.RequireAssistant(actor, route.AssistantConfigId);
+            access.RequireAssistant(route.AssistantConfigId);
             if (route.GroupIds is null || route.GroupIds.Count is < 1 or > 500 ||
                 route.GroupIds.Distinct(StringComparer.Ordinal).Count() != route.GroupIds.Count ||
                 string.IsNullOrWhiteSpace(route.DefaultGroupId) || !route.GroupIds.Contains(route.DefaultGroupId) ||

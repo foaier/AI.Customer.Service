@@ -16,7 +16,7 @@ public sealed class InboxController(RequestAccess request, AccessService access,
     public async Task<object> Summary(CancellationToken ct, string? assistantConfigId = null)
     {
         await access.RequireAccountAsync(Actor, ct);
-        if (assistantConfigId is not null) access.RequireAssistant(Actor, assistantConfigId);
+        if (assistantConfigId is not null) access.RequireAssistant(assistantConfigId);
         return Success(await inbox.SummaryAsync(Actor, assistantConfigId, ct));
     }
 }

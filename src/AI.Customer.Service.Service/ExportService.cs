@@ -7,8 +7,12 @@ namespace AI.Customer.Service.Service;
 /// <summary>
 /// 只读会话记录与 AI 评价导出编排，不包含系统提示词、留言邮箱或模型请求载荷。
 /// </summary>
-/// <param name="conversations"> Conversation owner </param>
-/// <param name="surveys"> 调查 owner </param>
+/// <param name="conversations">
+/// Conversation owner
+/// </param>
+/// <param name="surveys">
+/// 调查 owner
+/// </param>
 /// <param name="clock">
 /// 本地时钟
 /// </param>
@@ -87,15 +91,8 @@ public sealed class ExportService(IConversationRepository conversations, ISurvey
                 return new ConversationExportPage(
                     clock.GetLocalNow(), assistant, 1, output.Count, false, output);
             }
-
-            if (page == MaximumAllPages)
-            {
-                return new ConversationExportPage(
-                    clock.GetLocalNow(), assistant, 1, output.Count, true, output);
-            }
         }
-
-        throw new InvalidOperationException("无法完成会话记录导出");
+        return new ConversationExportPage(clock.GetLocalNow(), assistant, 1, output.Count, true, output);
     }
 }
 

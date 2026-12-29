@@ -32,13 +32,13 @@ public sealed class ChatNotificationService(IConfigurationRepository repository,
     /// <summary>
     /// 读取不存在的配置仅返回禁用草稿，不初始化持久行。
     /// </summary>
-    public async Task<ChatNotificationConfiguration> GetAsync(Actor actor, CancellationToken ct) =>
+    public async Task<ChatNotificationConfiguration> GetAsync(CancellationToken ct) =>
         await repository.ChatNotificationAsync(ct) ?? new() { Id = "chat", Version = 0 };
 
     /// <summary>
     /// 按客服组稳定标识更新接收人，未提交的总开关及站点沿用原值。
     /// </summary>
-    public Task<ChatNotificationConfiguration> SaveAsync(Actor actor, ChatNotificationCommand command, CancellationToken ct) =>
+    public Task<ChatNotificationConfiguration> SaveAsync(ChatNotificationCommand command, CancellationToken ct) =>
         transactions.ExecuteAsync(async () =>
         {
             var saved = await repository.ChatNotificationAsync(ct);
@@ -82,8 +82,7 @@ public sealed class ChatNotificationService(IConfigurationRepository repository,
             {
                 value.GroupHooks.Remove(groupId);
             }
-            if (value.PublicBaseUrl.Length > 0) ValidatePublicUrl(value.PublicBaseUrl);
-            if (value.Enabled) ValidatePublicUrl(value.PublicBaseUrl);
+            if (value.Enabled || value.PublicBaseUrl.Length > 0) ValidatePublicUrl(value.PublicBaseUrl);
 
             if (saved is null)
             {
@@ -110,7 +109,7 @@ public sealed class ChatNotificationService(IConfigurationRepository repository,
     /// <summary>
     /// 通过服务端适配器向已配置客服组发送不含访客资料的测试消息。
     /// </summary>
-    public async Task TestGroupAsync(Actor actor, string groupId, CancellationToken ct)
+    public async Task TestGroupAsync(string groupId, CancellationToken ct)
     {
         var routing = await repository.RoutingAsync(ct);
         if (routing?.Groups.All(group => group.Id != groupId) != false) throw BusinessException.Forbidden();
@@ -120,13 +119,11 @@ public sealed class ChatNotificationService(IConfigurationRepository repository,
     /// <summary>
     /// 返回动态客服组通知的安全投递状态，不返回通知正文、Hook 或邮箱。
     /// </summary>
-    public async Task<object> DeliveriesAsync(Actor actor, string groupId, CancellationToken ct)
+    public async Task<object> DeliveriesAsync(string groupId, CancellationToken ct)
     {
-        var items = await tasks.ListAsync("HANDOFF_NOTIFY", ct);
+        var items = await tasks.GroupNotificationsAsync(groupId, ct);
         var deliveries = items.Select(task => (Task: task, Snapshot: ReadSnapshot(task.Payload)))
             .Where(item => item.Snapshot?.GroupId == groupId)
-            .OrderByDescending(item => item.Task.CreatedAt)
-            .Take(100)
             .Select(item => new
             {
                 item.Task.EventKey,

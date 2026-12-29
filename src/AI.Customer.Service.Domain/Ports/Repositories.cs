@@ -8,7 +8,7 @@ namespace AI.Customer.Service.Domain.Ports;
 public interface IUnitOfWork
 {
     /// <summary>
-    /// 在指定租户组织的串行写入边界内执行本地业务，不允许远程调用。
+    /// 在数据库串行化事务内执行本地业务，不允许远程调用。
     /// </summary>
     Task<T> ExecuteAsync<T>(Func<Task<T>> action, CancellationToken ct);
 }
@@ -44,7 +44,7 @@ public interface IConversationRepository
     /// </summary>
     Task<List<Conversation>> SurveyCandidatesAsync(int limit, CancellationToken ct);
     /// <summary>
-    /// 在可信租户内查找会话，后续必须校验组织及主体。
+    /// 按会话标识查找记录，后续必须校验助手范围及访问主体。
     /// </summary>
     Task<Conversation?> FindAsync(string id, CancellationToken ct);
     /// <summary>
@@ -144,6 +144,10 @@ public interface IReceptionRepository
     /// </summary>
     Task<Waiting?> WaitingAsync(Scope scope, string episode, CancellationToken ct);
     /// <summary>
+    /// 批量读取已授权接待周期的联系邮箱和称呼，不读取留言正文。
+    /// </summary>
+    Task<Dictionary<string, EpisodeContact>> ContactsAsync(IReadOnlyCollection<string> episodes, CancellationToken ct);
+    /// <summary>
     /// 首次建立等待窗口。
     /// </summary>
     void AddWaiting(Waiting waiting);
@@ -230,13 +234,17 @@ public interface IFollowupRepository
     /// </summary>
     void AddResponse(FollowupResponse response);
     /// <summary>
-    /// 仅返回有资格组的留言工单，应用投影去除正文。
+    /// 先过滤当前客服可见且未结案的工单，再按提交顺序分页。
     /// </summary>
-    Task<List<Followup>> QueueAsync(string assistant, IReadOnlyCollection<string> groups, CancellationToken ct);
+    Task<List<Followup>> QueueAsync(string assistant, IReadOnlyCollection<string> groups, string actor, int skip, int take, CancellationToken ct);
     /// <summary>
-    /// 完整授权范围内留言摘要，供未读汇总计算。
+    /// 检查指定组成员是否仍认领未结案的邮件工单，供移除成员的事务复核使用。
     /// </summary>
-    Task<List<Followup>> InboxAsync(string? assistant, IReadOnlyCollection<string> groups, CancellationToken ct);
+    Task<bool> HasAssignedWorkAsync(string group, string actor, CancellationToken ct);
+    /// <summary>
+    /// 在数据库中过滤当前客服可见且未结案的表单，返回不含正文和联系方式的提醒摘要。
+    /// </summary>
+    Task<List<FollowupInboxItem>> InboxAsync(string? assistant, IReadOnlyCollection<string> groups, string actor, CancellationToken ct);
     /// <summary>
     /// 批量读取本客服已查看的留言周期。
     /// </summary>
@@ -249,11 +257,17 @@ public interface IFollowupRepository
     /// 首次保存留言查看事实。
     /// </summary>
     void AddReceipt(FollowupReceipt receipt);
-    /// <summary>
-    /// 批量读取已结案留言周期。
-    /// </summary>
-    Task<HashSet<string>> ClosedEpisodeIdsAsync(IReadOnlyCollection<string> episodes, CancellationToken ct);
 }
+
+/// <summary>
+/// 接待列表展示的联系方式，不包含访客留言正文。
+/// </summary>
+public sealed record EpisodeContact(string? Email, string? Name);
+
+/// <summary>
+/// 未结案表单的提醒摘要及当前客服的查看状态。
+/// </summary>
+public sealed record FollowupInboxItem(string EpisodeId, string TicketId, string State, string? AssignedTo, DateTime SubmittedAt, bool HasUnseen);
 
 /// <summary>
 /// 不含消息正文的收件箱访客消息统计。
@@ -301,7 +315,11 @@ public interface ITaskRepository
     /// </summary>
     Task<List<ReliableTask>> DueAsync(IReadOnlyCollection<string> kinds, DateTime now, int limit, CancellationToken ct, bool includePersistedNotifications = false);
     /// <summary>
-    /// 查询某组织的任务用于指标和人工恢复。
+    /// 按原接待组读取最近一百条通知，用于查看投递结果和定位人工恢复任务。
     /// </summary>
-    Task<List<ReliableTask>> ListAsync(string kind, CancellationToken ct);
+    Task<List<ReliableTask>> GroupNotificationsAsync(string group, CancellationToken ct);
+    /// <summary>
+    /// 按助手及可选会话过滤系统转人工死信，最多返回最近一千条供客服查询或恢复。
+    /// </summary>
+    Task<List<ReliableTask>> FailedSystemHandoffsAsync(string assistant, string? conversation, CancellationToken ct);
 }

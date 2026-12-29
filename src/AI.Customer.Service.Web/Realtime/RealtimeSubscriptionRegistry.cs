@@ -34,8 +34,11 @@ namespace AI.Customer.Service.Web.Realtime;
 /// <param name="ExpiresAt">
 /// Redis 索引过期时刻。
 /// </param>
+/// <param name="Suspended">
+/// 外部权限暂时无法复核时暂停事件投递，但保留索引供后续恢复。
+/// </param>
 public sealed record RealtimeConnection(string ConnectionId, string Hub, string InstanceId, string AccountId,
-    string AssistantConfigId, string? ConversationId, bool Guest, DateTimeOffset LastValidatedAt, DateTimeOffset ExpiresAt);
+    string AssistantConfigId, string? ConversationId, bool Guest, DateTimeOffset LastValidatedAt, DateTimeOffset ExpiresAt, bool Suspended = false);
 
 /// <summary>
 /// 当前 Web 进程的随机运行实例标识，不作为业务主体或权限依据。
@@ -61,7 +64,7 @@ public interface IRealtimeSubscriptionRegistry
     Task<RealtimeConnection?> FindAsync(string connectionId, CancellationToken ct);
 
     /// <summary>
-    /// 延长有效索引并写入最近权限复核时刻。
+    /// 仅续租仍存在的连接，避免复核与断开并发时重新建立已删除的订阅。
     /// </summary>
     Task RefreshAsync(RealtimeConnection value, CancellationToken ct);
 
@@ -118,9 +121,15 @@ public sealed class InMemoryRealtimeSubscriptionRegistry(TimeProvider clock) : I
     }
 
     /// <summary>
-    /// 刷新单实例连接的过期时间和授权复核时间。
+    /// 原子更新已有连接的有效期和复核状态，不重新添加已断开或撤销的连接。
     /// </summary>
-    public Task RefreshAsync(RealtimeConnection value, CancellationToken ct) => AddAsync(value, ct);
+    public Task RefreshAsync(RealtimeConnection value, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (values.TryGetValue(value.ConnectionId, out var current))
+            values.TryUpdate(value.ConnectionId, value, current);
+        return Task.CompletedTask;
+    }
 
     /// <summary>
     /// 删除指定连接记录。
@@ -145,8 +154,8 @@ public sealed class InMemoryRealtimeSubscriptionRegistry(TimeProvider clock) : I
     /// <summary>
     /// 按会话筛选访客连接。
     /// </summary>
-    public async Task<IReadOnlyList<RealtimeConnection>> VisitorsAsync(string conversationId, CancellationToken ct) =>
-        (await ReadAsync("visitor", conversationId, ct)).Where(x => x.ConversationId == conversationId).ToArray();
+    public Task<IReadOnlyList<RealtimeConnection>> VisitorsAsync(string conversationId, CancellationToken ct) =>
+        ReadAsync("visitor", conversationId, ct);
 
     /// <summary>
     /// 只返回当前应用实例负责的连接。
@@ -182,24 +191,30 @@ public sealed class RedisRealtimeSubscriptionRegistry(IConnectionMultiplexer red
     private const string ConnectionPrefix = "ai-customer-service:realtime:connection:";
 
     /// <summary>
-    /// 写入连接数据及全局、助手、会话三个有效期索引。
+    /// 原子写入新连接及其有效期索引。
     /// </summary>
-    public async Task AddAsync(RealtimeConnection value, CancellationToken ct)
+    public Task AddAsync(RealtimeConnection value, CancellationToken ct) => WriteAsync(value, false, ct);
+
+    /// <summary>
+    /// 在同一 Redis 事务中写入连接与索引，续租时要求连接键仍存在。
+    /// </summary>
+    private async Task WriteAsync(RealtimeConnection value, bool onlyExisting, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var db = redis.GetDatabase();
+        var transaction = redis.GetDatabase().CreateTransaction();
         var key = ConnectionKey(value.ConnectionId);
+        if (onlyExisting) transaction.AddCondition(Condition.KeyExists(key));
         var json = JsonSerializer.Serialize(value);
         var expiry = TimeSpan.FromSeconds(Math.Max(1, (value.ExpiresAt - clock.GetUtcNow()).TotalSeconds));
         var operations = new List<Task>
         {
-            db.StringSetAsync(key, json, expiry),
-            db.SortedSetAddAsync(ActiveIndex, value.ConnectionId, value.ExpiresAt.ToUnixTimeMilliseconds())
+            transaction.StringSetAsync(key, json, expiry),
+            transaction.SortedSetAddAsync(ActiveIndex, value.ConnectionId, value.ExpiresAt.ToUnixTimeMilliseconds())
         };
-        if (value.Hub == "agent") operations.Add(db.SortedSetAddAsync(AssistantIndex(value.AssistantConfigId), value.ConnectionId, value.ExpiresAt.ToUnixTimeMilliseconds()));
+        if (value.Hub == "agent") operations.Add(transaction.SortedSetAddAsync(AssistantIndex(value.AssistantConfigId), value.ConnectionId, value.ExpiresAt.ToUnixTimeMilliseconds()));
         if (value.Hub == "visitor" && value.ConversationId is not null)
-            operations.Add(db.SortedSetAddAsync(ConversationIndex(value.ConversationId), value.ConnectionId, value.ExpiresAt.ToUnixTimeMilliseconds()));
-        await Task.WhenAll(operations);
+            operations.Add(transaction.SortedSetAddAsync(ConversationIndex(value.ConversationId), value.ConnectionId, value.ExpiresAt.ToUnixTimeMilliseconds()));
+        if (await transaction.ExecuteAsync()) await Task.WhenAll(operations);
     }
 
     /// <summary>
@@ -217,9 +232,9 @@ public sealed class RedisRealtimeSubscriptionRegistry(IConnectionMultiplexer red
     }
 
     /// <summary>
-    /// 原子替换逻辑记录内容并刷新其索引有效期。
+    /// 仅当连接仍存在时，原子更新授权记录及有效期索引。
     /// </summary>
-    public Task RefreshAsync(RealtimeConnection value, CancellationToken ct) => AddAsync(value, ct);
+    public Task RefreshAsync(RealtimeConnection value, CancellationToken ct) => WriteAsync(value, true, ct);
 
     /// <summary>
     /// 删除连接详情及其当前助手或会话索引。

@@ -52,29 +52,34 @@ public sealed class RealtimeConnectionMonitorWorker(IServiceScopeFactory scopes,
         try
         {
             var connections = await registry.InstanceAsync(instance.Value, ct);
-            foreach (var connection in connections)
+            await Parallel.ForEachAsync(connections, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, async (connection, token) =>
             {
                 var currentConnection = connection;
                 try
                 {
-                    if (currentConnection.LastValidatedAt.AddSeconds(60) <= clock.GetUtcNow())
+                    if (currentConnection.Suspended || currentConnection.LastValidatedAt.AddSeconds(60) <= clock.GetUtcNow())
                     {
-                        await ValidateAsync(currentConnection, ct);
-                        currentConnection = currentConnection with { LastValidatedAt = clock.GetUtcNow() };
+                        await ValidateAsync(currentConnection, token);
+                        currentConnection = currentConnection with { LastValidatedAt = clock.GetUtcNow(), Suspended = false };
                     }
                     var current = currentConnection with { ExpiresAt = clock.GetUtcNow().AddSeconds(90) };
-                    await registry.RefreshAsync(current, ct);
+                    await registry.RefreshAsync(current, token);
+                    if (connection.Suspended)
+                    {
+                        await using var scope = scopes.CreateAsyncScope();
+                        await scope.ServiceProvider.GetRequiredService<RealtimeSignalRDispatcher>().NotifyRecoveredAsync(current, token);
+                    }
                 }
                 catch (BusinessException error) when (error.StatusCode is 401 or 403)
                 {
-                    await RevokeAsync(currentConnection, ct);
+                    await RevokeAsync(currentConnection, token);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
                     logger.LogWarning("实时连接权限复核失败 ConnectionId={ConnectionId} Failure={Failure}", currentConnection.ConnectionId, error.GetType().Name);
-                    await registry.RemoveAsync(currentConnection.ConnectionId, ct);
+                    await registry.RefreshAsync(currentConnection with { Suspended = true, ExpiresAt = clock.GetUtcNow().AddSeconds(90) }, token);
                 }
-            }
+            });
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

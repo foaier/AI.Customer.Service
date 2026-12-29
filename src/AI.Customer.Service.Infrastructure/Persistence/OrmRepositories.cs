@@ -7,7 +7,9 @@ namespace AI.Customer.Service.Infrastructure.Persistence;
 /// <summary>
 /// 与业务库同事务保存的实时 Outbox 仓储。
 /// </summary>
-/// <param name="db"> 共享事务 ORM 上下文。 </param>
+/// <param name="db">
+/// 共享事务 ORM 上下文。
+/// </param>
 public sealed class RealtimeOutboxRepository(CustomerServiceDbContext db) : IRealtimeOutboxRepository
 {
     /// <summary>
@@ -34,7 +36,9 @@ public sealed class RealtimeOutboxRepository(CustomerServiceDbContext db) : IRea
 /// <summary>
 /// Conversation owner 的类型化 ORM 仓储，完整隔离条件不向应用层泄露 DbSet。
 /// </summary>
-/// <param name="db"> 共享事务上下文。 </param>
+/// <param name="db">
+/// 共享事务上下文。
+/// </param>
 public sealed class ConversationRepository(CustomerServiceDbContext db) : IConversationRepository
 {
     /// <summary>
@@ -44,7 +48,7 @@ public sealed class ConversationRepository(CustomerServiceDbContext db) : IConve
         db.Set<Conversation>().AsNoTracking().Where(x => x.HumanEpisodeId == null && x.LastCompletedTurnId != null &&
             x.LastCompletedTurnId != x.SurveyCheckedTurnId).OrderBy(x => x.UpdatedAt).ThenBy(x => x.Id).Take(limit).ToListAsync(ct);
     /// <summary>
-    /// 在指定租户内查找会话；事务外使用只读查询，事务内保留变更跟踪。
+    /// 按会话标识查找记录；事务外使用只读查询，事务内保留变更跟踪。
     /// </summary>
     public Task<Conversation?> FindAsync(string id, CancellationToken ct) =>
         (db.Database.CurrentTransaction is null ? db.Set<Conversation>().AsNoTracking() : db.Set<Conversation>())
@@ -134,7 +138,7 @@ public sealed class ConversationRepository(CustomerServiceDbContext db) : IConve
     /// </summary>
     public void AddReceipt(MessageReceipt value) => db.Add(value);
     /// <summary>
-    /// 按租户、组织和助手过滤会话，并按创建时间及标识稳定分页。
+    /// 按助手过滤会话，并按创建时间及标识稳定分页。
     /// </summary>
     public Task<List<Conversation>> PageAsync(string assistant, int page, int size, CancellationToken ct) =>
         db.Set<Conversation>().Where(x => x.AssistantConfigId == assistant)
@@ -150,7 +154,9 @@ public sealed class ConversationRepository(CustomerServiceDbContext db) : IConve
 /// <summary>
 /// Customer Service owner 的接待、建议、等待和不可变回执 ORM 仓储。
 /// </summary>
-/// <param name="db"> 共享事务上下文。 </param>
+/// <param name="db">
+/// 共享事务上下文。
+/// </param>
 public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptionRepository
 {
     /// <summary>
@@ -213,7 +219,7 @@ public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptio
         db.Set<Episode>().AsNoTracking().Where(x => x.Status == EpisodeStatus.ACTIVE && x.AutoCloseAt != null && x.AutoCloseAt <= now)
             .OrderBy(x => x.AutoCloseAt).ThenBy(x => x.Id).Take(limit).ToListAsync(ct);
     /// <summary>
-    /// 统计指定客服在同租户组织下所有助手的已认领和进行中接待数量。
+    /// 统计指定客服在所有助手中的已认领和进行中接待数量。
     /// </summary>
     public Task<int> ActiveCountAsync(string actor, CancellationToken ct) =>
         db.Set<Episode>().CountAsync(x => x.AgentId == actor &&
@@ -222,6 +228,18 @@ public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptio
     /// 按完整会话范围和原接待周期读取等待事实。
     /// </summary>
     public Task<Waiting?> WaitingAsync(Scope scope, string episode, CancellationToken ct) => InScope<Waiting>(scope).SingleOrDefaultAsync(x => x.EpisodeId == episode, ct);
+    /// <summary>
+    /// 按调用方已授权的周期集合，一次查询邮箱和称呼，避免列表逐条查询等待和留言表。
+    /// </summary>
+    public Task<Dictionary<string, EpisodeContact>> ContactsAsync(IReadOnlyCollection<string> episodes, CancellationToken ct) =>
+        db.Set<Episode>().AsNoTracking().Where(episode => episodes.Contains(episode.Id)).Select(episode => new
+        {
+            episode.Id,
+            Email = db.Set<Waiting>().Where(waiting => waiting.EpisodeId == episode.Id && waiting.ConversationId == episode.ConversationId &&
+                waiting.AssistantConfigId == episode.AssistantConfigId).Select(waiting => waiting.Email).FirstOrDefault(),
+            Name = db.Set<Followup>().Where(form => form.EpisodeId == episode.Id && form.ConversationId == episode.ConversationId &&
+                form.AssistantConfigId == episode.AssistantConfigId).Select(form => form.ContactName).FirstOrDefault()
+        }).ToDictionaryAsync(item => item.Id, item => new EpisodeContact(item.Email, item.Name), ct);
     /// <summary>
     /// 将首次建立的等待窗口加入当前上下文，等待共享事务提交。
     /// </summary>
@@ -258,11 +276,13 @@ public sealed class ReceptionRepository(CustomerServiceDbContext db) : IReceptio
 /// <summary>
 /// 路由、日历和在线运行事实的组织隔离 ORM 仓储。
 /// </summary>
-/// <param name="db"> 共享事务上下文。 </param>
+/// <param name="db">
+/// 共享事务上下文。
+/// </param>
 public sealed class ConfigurationRepository(CustomerServiceDbContext db) : IConfigurationRepository
 {
     /// <summary>
-    /// 按租户和组织读取群通知配置，尚未初始化时返回空。
+    /// 读取本项目的群通知配置，尚未初始化时返回空。
     /// </summary>
     public Task<ChatNotificationConfiguration?> ChatNotificationAsync(CancellationToken ct) =>
         db.Set<ChatNotificationConfiguration>().SingleOrDefaultAsync(ct);
@@ -271,7 +291,7 @@ public sealed class ConfigurationRepository(CustomerServiceDbContext db) : IConf
     /// </summary>
     public void AddChatNotification(ChatNotificationConfiguration value) => db.Add(value);
     /// <summary>
-    /// 按租户和组织读取整体路由配置。
+    /// 读取本项目的整体路由配置。
     /// </summary>
     public Task<RoutingConfiguration?> RoutingAsync(CancellationToken ct) =>
         db.Set<RoutingConfiguration>().SingleOrDefaultAsync(ct);
@@ -280,7 +300,7 @@ public sealed class ConfigurationRepository(CustomerServiceDbContext db) : IConf
     /// </summary>
     public void AddRouting(RoutingConfiguration value) => db.Add(value);
     /// <summary>
-    /// 按租户和组织读取营业日历，未配置时返回空，由应用层使用部署默认值。
+    /// 读取本项目的营业日历，未配置时返回空，由应用层使用部署默认值。
     /// </summary>
     public Task<CalendarPolicy?> CalendarAsync(CancellationToken ct) =>
         db.Set<CalendarPolicy>().SingleOrDefaultAsync(ct);
@@ -289,7 +309,7 @@ public sealed class ConfigurationRepository(CustomerServiceDbContext db) : IConf
     /// </summary>
     public void AddCalendar(CalendarPolicy value) => db.Add(value);
     /// <summary>
-    /// 按租户、组织和账号标识读取在线运行状态。
+    /// 按账号标识读取在线运行状态。
     /// </summary>
     public Task<Availability?> AvailabilityAsync(string account, CancellationToken ct) =>
         db.Set<Availability>().SingleOrDefaultAsync(x => x.Id == account, ct);
@@ -302,7 +322,9 @@ public sealed class ConfigurationRepository(CustomerServiceDbContext db) : IConf
 /// <summary>
 /// 原跟进表单及最终回复的隔离 ORM 仓储，不直接操作 Conversation 表。
 /// </summary>
-/// <param name="db"> 共享事务上下文。 </param>
+/// <param name="db">
+/// 共享事务上下文。
+/// </param>
 public sealed class FollowupRepository(CustomerServiceDbContext db) : IFollowupRepository
 {
     /// <summary>
@@ -324,24 +346,41 @@ public sealed class FollowupRepository(CustomerServiceDbContext db) : IFollowupR
     /// </summary>
     public void AddResponse(FollowupResponse value) => db.Add(value);
     /// <summary>
-    /// 读取指定租户、组织、助手及权限组内的跟进工单，按提交顺序最多返回一百条。
+    /// 在数据库中过滤其他客服已认领和已结案工单，再按稳定提交顺序返回指定页。
     /// </summary>
-    public Task<List<Followup>> QueueAsync(string assistant, IReadOnlyCollection<string> groups, CancellationToken ct) =>
-        db.Set<Followup>().Where(x => x.AssistantConfigId == assistant && groups.Contains(x.GroupId))
-            .OrderBy(x => x.SubmittedAt).ThenBy(x => x.Id).Take(100).ToListAsync(ct);
+    public Task<List<Followup>> QueueAsync(string assistant, IReadOnlyCollection<string> groups, string actor, int skip, int take, CancellationToken ct) =>
+        OpenWork().Where(x => x.AssistantConfigId == assistant && groups.Contains(x.GroupId) &&
+                (x.State == "OPEN" || x.AssignedTo == actor))
+            .OrderBy(x => x.SubmittedAt).ThenBy(x => x.Id).Skip(skip).Take(take).ToListAsync(ct);
+
     /// <summary>
-    /// 读取指定授权范围内由访客表单创建的完整留言列表，支持按助手筛选。
+    /// 检查指定组内由当前账号认领且尚未结案的邮件工单。
     /// </summary>
-    public Task<List<Followup>> InboxAsync(string? assistant, IReadOnlyCollection<string> groups, CancellationToken ct) =>
-        db.Set<Followup>().AsNoTracking().Where(x => (assistant == null || x.AssistantConfigId == assistant) && groups.Contains(x.GroupId) && x.Origin == "FORM")
-            .OrderBy(x => x.SubmittedAt).ThenBy(x => x.Id).ToListAsync(ct);
+    public Task<bool> HasAssignedWorkAsync(string group, string actor, CancellationToken ct) =>
+        OpenWork().AnyAsync(x => x.GroupId == group && x.AssignedTo == actor, ct);
+
+    /// <summary>
+    /// 排除同一会话及接待周期已有结案回复的工单，保留待发送和投递失败的任务。
+    /// </summary>
+    private IQueryable<Followup> OpenWork() => db.Set<Followup>().Where(form =>
+        !db.Set<FollowupResponse>().Any(response => response.ConversationId == form.ConversationId &&
+            response.EpisodeId == form.EpisodeId && response.State == DeliveryState.CLOSED));
+    /// <summary>
+    /// 仅投影可见且未结案表单的提醒字段和查看状态，避免加载历史正文及无权处理的工单。
+    /// </summary>
+    public Task<List<FollowupInboxItem>> InboxAsync(string? assistant, IReadOnlyCollection<string> groups, string actor, CancellationToken ct) =>
+        OpenWork().Where(x => (assistant == null || x.AssistantConfigId == assistant) && groups.Contains(x.GroupId) &&
+                x.Origin == "FORM" && (x.State == "OPEN" || x.AssignedTo == actor))
+            .Select(x => new FollowupInboxItem(x.EpisodeId, x.TicketId, x.State, x.AssignedTo, x.SubmittedAt,
+                !db.Set<FollowupReceipt>().Any(receipt => receipt.EpisodeId == x.EpisodeId && receipt.SeenBy == actor)))
+            .ToListAsync(ct);
     /// <summary>
     /// 批量查询指定客服已查看的留言周期标识，空候选列表直接返回空集合。
     /// </summary>
     public async Task<HashSet<string>> SeenEpisodeIdsAsync(IReadOnlyCollection<string> episodes, string actor, CancellationToken ct) =>
         episodes.Count == 0 ? [] : (await db.Set<FollowupReceipt>().AsNoTracking().Where(x => x.SeenBy == actor && episodes.Contains(x.EpisodeId)).Select(x => x.EpisodeId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
     /// <summary>
-    /// 按租户、组织、会话、原接待周期和客服标识读取首次查看回执。
+    /// 按会话、原接待周期和客服标识读取首次查看回执。
     /// </summary>
     public Task<FollowupReceipt?> ReceiptAsync(Scope scope, string episode, string actor, CancellationToken ct) =>
         db.Set<FollowupReceipt>().SingleOrDefaultAsync(x => x.ConversationId == scope.ConversationId && x.EpisodeId == episode && x.SeenBy == actor, ct);
@@ -349,17 +388,14 @@ public sealed class FollowupRepository(CustomerServiceDbContext db) : IFollowupR
     /// 将客服首次查看留言的回执加入当前上下文，等待共享事务提交。
     /// </summary>
     public void AddReceipt(FollowupReceipt receipt) => db.Add(receipt);
-    /// <summary>
-    /// 批量查询指定租户组织内最终回复已结案的周期标识，空候选列表直接返回空集合。
-    /// </summary>
-    public async Task<HashSet<string>> ClosedEpisodeIdsAsync(IReadOnlyCollection<string> episodes, CancellationToken ct) =>
-        episodes.Count == 0 ? [] : (await db.Set<FollowupResponse>().AsNoTracking().Where(x => x.State == DeliveryState.CLOSED && episodes.Contains(x.EpisodeId)).Select(x => x.EpisodeId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
 }
 
 /// <summary>
 /// 调查 owner 的一会话一调查 ORM 仓储。
 /// </summary>
-/// <param name="db"> 共享事务上下文。 </param>
+/// <param name="db">
+/// 共享事务上下文。
+/// </param>
 public sealed class SurveyRepository(CustomerServiceDbContext db) : ISurveyRepository
 {
     /// <summary>
@@ -384,13 +420,15 @@ public sealed class SurveyRepository(CustomerServiceDbContext db) : ISurveyRepos
 }
 
 /// <summary>
-/// 可靠投递任务 ORM 仓储，领取前过滤通道并保留租户组织条件。
+/// 可靠投递任务 ORM 仓储，领取前过滤通道和到期状态。
 /// </summary>
-/// <param name="db"> 共享事务上下文。 </param>
+/// <param name="db">
+/// 共享事务上下文。
+/// </param>
 public sealed class TaskRepository(CustomerServiceDbContext db) : ITaskRepository
 {
     /// <summary>
-    /// 按租户、组织和稳定事件键查找可靠任务。
+    /// 按稳定事件键查找可靠任务。
     /// </summary>
     public Task<ReliableTask?> FindAsync(string key, CancellationToken ct) =>
         db.Set<ReliableTask>().SingleOrDefaultAsync(x => x.EventKey == key, ct);
@@ -407,13 +445,23 @@ public sealed class TaskRepository(CustomerServiceDbContext db) : ITaskRepositor
              (includePersistedNotifications &&
               ((kinds.Contains(x.Kind) && (x.Kind == "EVENT" || x.Kind == "SYSTEM_HANDOFF")) ||
                ((kinds.Contains(x.Kind) || x.Kind == "INTERNAL" || x.Kind == "HANDOFF_NOTIFY") &&
-                db.Set<ChatNotificationConfiguration>().Any(c =>  c.Enabled))))) &&
+                db.Set<ChatNotificationConfiguration>().Any(c => c.Enabled))))) &&
             ((x.State == DeliveryState.PENDING && x.DueAt <= now) || (x.State == DeliveryState.CLAIMED && x.LeaseUntil <= now)))
             .OrderBy(x => x.DueAt).ThenBy(x => x.Id).Take(limit).ToListAsync(ct);
     /// <summary>
-    /// 按租户、组织和任务类型读取最近创建的任务，最多返回一千条。
+    /// 按原接待组过滤通知后读取最近一百条，避免其他组的新通知挤掉目标组的历史记录。
     /// </summary>
-    public Task<List<ReliableTask>> ListAsync(string kind, CancellationToken ct) =>
-        db.Set<ReliableTask>().Where(x => x.Kind == kind)
-            .OrderByDescending(x => x.CreatedAt).Take(1000).ToListAsync(ct);
+    public Task<List<ReliableTask>> GroupNotificationsAsync(string group, CancellationToken ct) =>
+        db.Set<ReliableTask>().AsNoTracking().Where(task => task.Kind == "HANDOFF_NOTIFY" &&
+            db.Set<Episode>().Any(episode => episode.Id == task.EpisodeId && episode.ConversationId == task.ConversationId &&
+                episode.AssistantConfigId == task.AssistantConfigId && episode.GroupId == group))
+            .OrderByDescending(task => task.CreatedAt).ThenByDescending(task => task.Id).Take(100).ToListAsync(ct);
+
+    /// <summary>
+    /// 先过滤助手、会话及最终失败状态，再限制系统转人工任务数量，避免其他任务挤掉可恢复记录。
+    /// </summary>
+    public Task<List<ReliableTask>> FailedSystemHandoffsAsync(string assistant, string? conversation, CancellationToken ct) =>
+        db.Set<ReliableTask>().AsNoTracking().Where(task => task.Kind == "SYSTEM_HANDOFF" && task.State == DeliveryState.DEAD &&
+                task.AssistantConfigId == assistant && (conversation == null || task.ConversationId == conversation))
+            .OrderByDescending(task => task.CreatedAt).ThenByDescending(task => task.Id).Take(1000).ToListAsync(ct);
 }

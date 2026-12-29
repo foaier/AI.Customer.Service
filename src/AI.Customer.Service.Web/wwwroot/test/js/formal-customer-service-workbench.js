@@ -156,8 +156,7 @@
         if (!response.ok || result.isSuccess === false)
             throw new Error(result.message || result.businessMessage || "HTTP " + response.status);
         const config = result.returnObj !== undefined ? result.returnObj : result;
-        if (!config || config.assistantConfigId !== assistantConfigId)
-            throw new Error("运行配置缺少匹配的助手引用");
+        if (!config || config.assistantConfigId !== assistantConfigId) throw new Error("运行配置缺少匹配的助手引用");
         stopRealtime("queueStream");
         state.runtime = {
             assistantConfigId,
@@ -203,6 +202,7 @@
         el("proposal-list").replaceChildren();
         el("cancel-handoff").disabled = true;
         showResult("handoff-result", "新会话已创建，尚未提交转人工申请。");
+        startTimeline(false);
     }
 
     function extractStreamText(parsed) {
@@ -382,7 +382,7 @@
         el("cancel-handoff").disabled =
             !episode || episode.status !== "REQUESTED" || !episode.episodeId || !episode.version;
         showResult("handoff-result", result);
-        if (state.bound || episode) startTimeline(false);
+        if (state.conversationId) startTimeline(false);
         else stopTimeline(false);
     }
 
@@ -714,15 +714,50 @@
         const version = agentMode ? state.agentVersion : state.conversationVersion;
         const key = agentMode ? "agentSeq" : "humanSeq";
         const base = "/customer-service/" + (agentMode ? "agents/" : "") + "conversations/" + encodeURIComponent(id);
-        const result = await request(base + "/messages?afterSeq=" + state[key], {
-            headers: await authHeaders(),
-        });
+        const page = await readTimelinePages(base + "/messages", state[key], await authHeaders());
         if (
             (!agentMode && version !== state.conversationVersion) ||
             id !== (agentMode ? el("agent-conversation-id").value.trim() : state.conversationId)
         )
             return;
-        await receiveTimeline(result.data, agentMode, id, version, base, "");
+        await receiveTimeline(page, agentMode, id, version, base, "");
+    }
+
+    const timelineReads = new Map();
+    /** 串行补齐同一会话的所有消息页，保留最后一页的双方回执。 */
+    async function readTimelinePages(path, cursor, headers) {
+        const previous = timelineReads.get(path);
+        const read = (async () => {
+            await previous?.catch(() => undefined);
+            const messages = [];
+            while (true) {
+                const result = await request(path + "?afterSeq=" + cursor + "&limit=100", { headers });
+                messages.push(...result.data.messages);
+                if (result.data.messages.length < 100) return { ...result.data, messages };
+                const next = Math.max(...result.data.messages.map((message) => message.seq));
+                if (next <= cursor) throw new Error("消息序号未前进，请重新读取会话。");
+                cursor = next;
+            }
+        })();
+        timelineReads.set(path, read);
+        try {
+            return await read;
+        } finally {
+            if (timelineReads.get(path) === read) timelineReads.delete(path);
+        }
+    }
+
+    /** 调试工作台逐页读取全部可见工单，正式 React 工作台提供分页按钮。 */
+    async function readFollowupPages(assistant, headers) {
+        const items = [];
+        for (let page = 1; ; page++) {
+            const result = await request(
+                "/customer-service/agents/followups?assistantConfigId=" + assistant + "&page=" + page,
+                { headers },
+            );
+            items.push(...result.data.followups);
+            if (!result.data.hasMore) return items;
+        }
     }
 
     /** 流和补偿查询共用序列去重及回执；在等待认证前冻结 seq 并重验会话。 */
@@ -792,19 +827,20 @@
             if (!body.conversationId) {
                 const [queue, followups] = await Promise.all([
                     request("/customer-service/agents/queue?assistantConfigId=" + assistant, { headers }),
-                    request("/customer-service/agents/followups?assistantConfigId=" + assistant, { headers }),
+                    readFollowupPages(assistant, headers),
                 ]);
-                return { queue: queue.data.episodes, followups: followups.data };
+                return { queue: queue.data.episodes, followups };
             }
             const id = encodeURIComponent(body.conversationId);
             const reception = await request("/customer-service/agents/conversations/" + id + "/reception", { headers });
             const timeline = ["CLAIMED", "ACTIVE"].includes(reception.data.status)
-                ? await request(
-                    "/customer-service/agents/conversations/" + id + "/messages?afterSeq=" + cursor() + "&limit=100",
-                    { headers },
-                )
+                ? await readTimelinePages(
+                      "/customer-service/agents/conversations/" + id + "/messages",
+                      cursor(),
+                      headers,
+                  )
                 : null;
-            return { reception: reception.data, timeline: timeline?.data };
+            return { reception: reception.data, timeline };
         }
 
         const id = encodeURIComponent(body.conversationId);
@@ -815,18 +851,15 @@
             request("/customer-service/conversations/" + id + "/survey", { headers }),
         ]);
         const episode = latest.data.episode;
-        const timeline = episode && ["REQUESTED", "CLAIMED", "ACTIVE"].includes(episode.status)
-            ? await request(
-                  "/customer-service/conversations/" + id + "/messages?afterSeq=" + cursor() + "&limit=100",
-                  { headers },
-              )
+        const timeline = episode
+            ? await readTimelinePages("/customer-service/conversations/" + id + "/messages", cursor(), headers)
             : null;
         return {
             episode,
             waiting: waiting.data,
             proposals: proposals.data.proposals,
             survey: survey.data.survey,
-            timeline: timeline?.data,
+            timeline,
         };
     }
 
@@ -879,7 +912,10 @@
         } catch (_) {
             if (sharedAgentHub === value && value.listeners.size) {
                 clearTimeout(value.retry);
-                value.retry = setTimeout(() => startAgentHub(value), Math.min(30000, 1000 * 2 ** Math.min(value.attempts++, 5)));
+                value.retry = setTimeout(
+                    () => startAgentHub(value),
+                    Math.min(30000, 1000 * 2 ** Math.min(value.attempts++, 5)),
+                );
             }
         } finally {
             value.starting = false;
@@ -904,16 +940,27 @@
             return;
         }
         const root = apiBase.replace(/\/api\/?$/, "");
+        let ticket = null;
+        let issuing = null;
         const connection = new signalR.HubConnectionBuilder()
             .withUrl(root + "/hubs/visitor", {
                 accessTokenFactory: async () => {
-                    const headers = await authHeaders();
-                    const result = await request("/customer-service/realtime/visitor-ticket", {
-                        method: "POST",
-                        headers,
-                        body: JSON.stringify({ conversationId: body.conversationId }),
-                    });
-                    return result.data?.token || result.token;
+                    if (!ticket || Date.parse(ticket.expiresAt) <= Date.now() + 5000) {
+                        issuing ||= (async () => {
+                            const result = await request("/customer-service/realtime/visitor-ticket", {
+                                method: "POST",
+                                headers: await authHeaders(),
+                                body: JSON.stringify({ conversationId: body.conversationId }),
+                            });
+                            return result.data || result;
+                        })();
+                        try {
+                            ticket = await issuing;
+                        } finally {
+                            issuing = null;
+                        }
+                    }
+                    return ticket.token;
                 },
             })
             .withAutomaticReconnect([0, 2000, 5000, 10000, 15000])
@@ -922,6 +969,9 @@
         stream.connection = connection;
         connection.on("ConversationChanged", () => void refreshRealtime(stream));
         connection.on("AccessRevoked", () => showResult("handoff-result", "会话实时授权已失效，请重新读取会话。"));
+        connection.onreconnecting(() => {
+            ticket = null;
+        });
         connection.onreconnected(() => void refreshRealtime(stream));
         connection.onclose(() => {
             if (!stream.stopped && state[key] === stream) connect();
@@ -929,6 +979,7 @@
         async function connect() {
             if (stream.stopped || state[key] !== stream) return;
             try {
+                ticket = null;
                 await connection.start();
                 stream.attempts = 0;
                 await refreshRealtime(stream);
@@ -1051,9 +1102,7 @@
         const version = state.agentVersion;
         const current = () => version === state.agentVersion && id === el("agent-conversation-id").value.trim();
         const result = await request(
-            "/customer-service/agents/conversations/" +
-                encodeURIComponent(id) +
-                "/reception",
+            "/customer-service/agents/conversations/" + encodeURIComponent(id) + "/reception",
             { headers: await authHeaders() },
         );
         if (!current()) return;
@@ -1063,9 +1112,7 @@
         if (state.agent.agentId) {
             if (state.agentHistoryId !== id) {
                 const history = await request(
-                    "/customer-service/agents/conversations/" +
-                        encodeURIComponent(id) +
-                        "/history",
+                    "/customer-service/agents/conversations/" + encodeURIComponent(id) + "/history",
                     { headers: await authHeaders() },
                 );
                 if (!current()) return;
@@ -1111,9 +1158,7 @@
     async function agentAvailability(status, heartbeat = false) {
         if (!el("agent-availability-status")) return;
         const r = ensureRuntime(),
-            query =
-                "?assistantConfigId=" +
-                encodeURIComponent(r.assistantConfigId);
+            query = "?assistantConfigId=" + encodeURIComponent(r.assistantConfigId);
         const result = await request(
             "/customer-service/agents/availability" + (heartbeat ? "/heartbeat" : "") + query,
             {
@@ -1200,20 +1245,15 @@
         el("agent-transfer-target").disabled = true;
         el("agent-transfer-candidates").disabled = true;
         try {
-            await request(
-                "/customer-service/agents/conversations/" +
-                    encodeURIComponent(p.id) +
-                    "/transfer",
-                {
-                    method: "POST",
-                    headers: await authHeaders(),
-                    body: JSON.stringify({
-                        requestId: p.requestId,
-                        expectedVersion: p.expectedVersion,
-                        targetAccountId: p.targetAccountId,
-                    }),
-                },
-            );
+            await request("/customer-service/agents/conversations/" + encodeURIComponent(p.id) + "/transfer", {
+                method: "POST",
+                headers: await authHeaders(),
+                body: JSON.stringify({
+                    requestId: p.requestId,
+                    expectedVersion: p.expectedVersion,
+                    targetAccountId: p.targetAccountId,
+                }),
+            });
         } catch (error) {
             if ([400, 403, 409].includes(error.status)) {
                 pendingTransfer = null;
@@ -1237,9 +1277,7 @@
     /** 生产死信最小摘要；重试只重置已有预算，不接受系统来源或目标身份输入。 */
     async function systemFailures() {
         const r = ensureRuntime(),
-            query =
-                "?assistantConfigId=" +
-                encodeURIComponent(r.assistantConfigId);
+            query = "?assistantConfigId=" + encodeURIComponent(r.assistantConfigId);
         const result = await request("/customer-service/agents/system-handoffs" + query, {
             headers: await authHeaders(),
         });
@@ -1274,18 +1312,11 @@
     async function agentCommand(action) {
         if (!state.agent) throw new Error("请先恢复接待");
         const id = state.agent.scope.conversationId;
-        await request(
-            "/customer-service/agents/conversations/" +
-                encodeURIComponent(id) +
-                "/" +
-                action +
-                "",
-            {
-                method: "POST",
-                headers: await authHeaders(),
-                body: JSON.stringify({ requestId: requestId(action), expectedVersion: state.agent.version }),
-            },
-        );
+        await request("/customer-service/agents/conversations/" + encodeURIComponent(id) + "/" + action + "", {
+            method: "POST",
+            headers: await authHeaders(),
+            body: JSON.stringify({ requestId: requestId(action), expectedVersion: state.agent.version }),
+        });
         await agentLoad();
     }
 
@@ -1301,8 +1332,7 @@
     async function agentQueue() {
         const runtime = ensureRuntime();
         const result = await request(
-            "/customer-service/agents/queue?assistantConfigId=" +
-                encodeURIComponent(runtime.assistantConfigId),
+            "/customer-service/agents/queue?assistantConfigId=" + encodeURIComponent(runtime.assistantConfigId),
             { headers: await authHeaders() },
         );
         renderQueue(result.data.episodes);
@@ -1429,12 +1459,7 @@
     /** 后续跟进独立于在线队列，只展示工单引用及实际投递状态。 */
     async function agentFollowups() {
         const runtime = ensureRuntime();
-        const result = await request(
-            "/customer-service/agents/followups?assistantConfigId=" +
-                encodeURIComponent(runtime.assistantConfigId),
-            { headers: await authHeaders() },
-        );
-        renderFollowups(result.data);
+        renderFollowups(await readFollowupPages(encodeURIComponent(runtime.assistantConfigId), await authHeaders()));
     }
 
     /** 跟进列表只接收组内最小投影，选择仍固定原周期。 */

@@ -17,27 +17,13 @@ public sealed class InboxService(AccessService access, IReceptionRepository rece
     public async Task<InboxSummary> SummaryAsync(Actor actor, string? assistant, CancellationToken ct)
     {
         var groups = await access.GroupsAsync(actor, ct);
-        if (assistant is not null) access.RequireAssistant(actor, assistant);
+        if (assistant is not null) access.RequireAssistant(assistant);
         var episodes = await reception.InboxEpisodesAsync(assistant, groups, actor.AccountId, ct);
         var stats = await conversations.InboxMessageStatsAsync(assistant, groups, actor.AccountId, ct);
-        var forms = await followups.InboxAsync(assistant, groups, ct);
-        var ids = forms.Select(x => x.EpisodeId).ToArray();
-        var seen = await followups.SeenEpisodeIdsAsync(ids, actor.AccountId, ct);
-        var closed = await followups.ClosedEpisodeIdsAsync(ids, ct);
-        var visibleForms = forms.Where(x => x.State == "OPEN" || x.AssignedTo == actor.AccountId)
-            .Select(x => new
-            {
-                x.EpisodeId,
-                x.TicketId,
-                x.State,
-                x.AssignedTo,
-                x.SubmittedAt,
-                hasUnseen = !seen.Contains(x.EpisodeId) && !closed.Contains(x.EpisodeId),
-                isClosed = closed.Contains(x.EpisodeId)
-            }).ToArray();
+        var forms = await followups.InboxAsync(assistant, groups, actor.AccountId, ct);
         var unreadCount = stats.Sum(x => x.UnreadCount);
         var unreadConversations = stats.Count(x => x.UnreadCount > 0);
-        var newFollowups = visibleForms.Count(x => x.hasUnseen && !x.isClosed);
+        var newFollowups = forms.Count(x => x.HasUnseen);
         var pending = episodes.Where(x => x.Status == EpisodeStatus.REQUESTED).ToArray();
         var projection = new
         {
@@ -45,7 +31,7 @@ public sealed class InboxService(AccessService access, IReceptionRepository rece
             actor.AccountId,
             unread = stats.OrderBy(x => x.EpisodeId).Select(x => new { x.EpisodeId, x.UnreadCount, x.LastVisitorSeq, x.ReadSeq, x.LastVisitorMessageAt }),
             receptions = episodes.OrderBy(x => x.Id).Select(x => new { x.Id, x.Status, x.AgentId, x.Version }),
-            followups = visibleForms.OrderBy(x => x.EpisodeId),
+            followups = forms.OrderBy(x => x.EpisodeId),
             pending = pending.Select(x => x.Id).OrderBy(x => x, StringComparer.Ordinal)
         };
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(projection))));
@@ -60,6 +46,7 @@ public sealed class InboxService(AccessService access, IReceptionRepository rece
         var groups = await access.GroupsAsync(actor, ct);
         var episodes = await reception.QueueAsync(assistant, groups, actor.AccountId, ct);
         var agentNames = await access.AgentDisplayNamesAsync(episodes, ct);
+        var contacts = await reception.ContactsAsync(episodes.Select(episode => episode.Id).ToArray(), ct);
         var stats = (await conversations.InboxMessageStatsAsync(assistant, groups, actor.AccountId, ct))
             .ToDictionary(x => x.EpisodeId, StringComparer.Ordinal);
         var queue = new List<object>(episodes.Count);
@@ -67,8 +54,7 @@ public sealed class InboxService(AccessService access, IReceptionRepository rece
         {
             var canRead = x.AgentId == actor.AccountId && x.Status is EpisodeStatus.CLAIMED or EpisodeStatus.ACTIVE;
             stats.TryGetValue(x.Id, out var current);
-            var waiting = await reception.WaitingAsync(x.Scope, x.Id, ct);
-            var form = await followups.FindAsync(x.Scope, x.Id, ct);
+            contacts.TryGetValue(x.Id, out var contact);
             queue.Add(new
             {
                 x.Scope,
@@ -84,8 +70,8 @@ public sealed class InboxService(AccessService access, IReceptionRepository rece
                 x.ReasonCode,
                 x.AutoCloseAt,
                 x.ResolutionReason,
-                contactEmail = waiting?.Email,
-                contactName = form?.ContactName,
+                contactEmail = contact?.Email,
+                contactName = contact?.Name,
                 unreadCount = canRead ? current?.UnreadCount ?? 0 : (int?)null,
                 lastVisitorSeq = canRead ? current?.LastVisitorSeq ?? 0 : (long?)null,
                 readSeq = canRead ? current?.ReadSeq ?? 0 : (long?)null,

@@ -241,7 +241,7 @@ public sealed partial class WorkflowTests
         var waiting = await GetAsync(visitor, VisitorPath(id) + "/waiting");
         await SendAsync(visitor, HttpMethod.Post, VisitorPath(id) + "/waiting", new { expectedVersion = waiting.GetProperty("version").GetInt64(), action = "EMAIL", email = "visitor@example.com" });
         var queue = await GetAsync(agent, "/api/customer-service/agents/followups?assistantConfigId=assistant-a");
-        Assert.AreEqual(1, queue.GetArrayLength());
+        Assert.AreEqual(1, queue.GetProperty("followups").GetArrayLength());
         var path = AgentPath(id) + "/followups/" + episode;
         await SendAsync(agent, HttpMethod.Post, path + "/claim", new { requestId = "email-claim", expectedVersion = 1 });
         var form = await GetAsync(agent, path + "/form");

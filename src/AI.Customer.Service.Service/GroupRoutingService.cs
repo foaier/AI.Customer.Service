@@ -29,11 +29,13 @@ public sealed class GroupRoutingService(IChatModel model)
             return new(fallback, new(null, 0, "CONTEXT_MISSING"), true);
         }
 
+        groups = groups.Where(group => !IsExcluded(group, normalized)).ToList();
+        if (groups.Count == 0) throw BusinessException.Conflict("所有可接待组均被排除词排除，请调整分组规则");
         var matching = groups.Where(group => Matches(group, normalized)).ToList();
         if (matching.Count == 1)
         {
             var group = matching[0];
-            return new(group, new(group.Id, 1, "KEYWORD"), false);
+            return new(group, new(group.Id, 1, "KEYWORD"), false) { Context = normalized };
         }
 
         var candidates = matching.Count > 1 ? matching : groups;
@@ -45,23 +47,27 @@ public sealed class GroupRoutingService(IChatModel model)
             var selected = candidates.SingleOrDefault(group => group.Id == groupId);
             if (selected is not null)
             {
-                return new(selected, classification, false);
+                return new(selected, classification, false) { Context = normalized };
             }
         }
 
         var failure = classification.Source == "MODEL" ? "LOW_CONFIDENCE_OR_INVALID_GROUP" : classification.Source;
-        return new(fallback, new(null, 0, failure), true);
+        if (IsExcluded(fallback, normalized))
+            throw BusinessException.Conflict("未识别出有效接待组，且默认组被排除词排除");
+        return new(fallback, new(null, 0, failure), true) { Context = normalized };
     }
+
+    /// <summary>
+    /// 检查咨询上下文是否命中该组排除词，供模型候选及事务内最终分配共同校验。
+    /// </summary>
+    public static bool IsExcluded(ReceptionGroup group, string context) =>
+        group.ExcludedKeywords.Any(keyword => context.Contains(keyword, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 按组配置执行 ANY 或 ALL 匹配，排除词命中优先取消该组候选。
     /// </summary>
     private static bool Matches(ReceptionGroup group, string context)
     {
-        if (group.ExcludedKeywords.Any(keyword => context.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
-        {
-            return false;
-        }
         if (group.MatchKeywords.Count == 0)
         {
             return false;
@@ -83,4 +89,10 @@ public sealed class GroupRoutingService(IChatModel model)
 /// <param name="UsedDefault">
 /// 分类无法确认时是否使用默认接待组。
 /// </param>
-public sealed record GroupRoutingResult(ReceptionGroup Group, Classification Classification, bool UsedDefault);
+public sealed record GroupRoutingResult(ReceptionGroup Group, Classification Classification, bool UsedDefault)
+{
+    /// <summary>
+    /// 本次识别的咨询上下文；配置并发变化时仍须按新排除词复核，内容不写入接待记录。
+    /// </summary>
+    public string Context { get; init; } = "";
+}

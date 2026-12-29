@@ -1,6 +1,4 @@
-using System.Text.Json;
 using AI.Customer.Service.Api.Contracts;
-using AI.Customer.Service.Common;
 using AI.Customer.Service.Service;
 using AI.Customer.Service.Web.Security;
 using Microsoft.AspNetCore.Mvc;
@@ -10,9 +8,15 @@ namespace AI.Customer.Service.Web.Controllers;
 /// <summary>
 /// 当前会话等待及固定原周期留言回复 HTTP Adapter。
 /// </summary>
-/// <param name="request"> 正式访客或客服准入 </param>
-/// <param name="waiting"> 等待应用端口 </param>
-/// <param name="followups"> 跟进工单应用端口 </param>
+/// <param name="request">
+/// 正式访客或客服准入
+/// </param>
+/// <param name="waiting">
+/// 等待应用端口
+/// </param>
+/// <param name="followups">
+/// 跟进工单应用端口
+/// </param>
 public sealed class FollowupController(RequestAccess request, WaitingService waiting, FollowupService followups) : CustomerServiceControllerBase(request)
 {
     /// <summary>
@@ -40,14 +44,13 @@ public sealed class FollowupController(RequestAccess request, WaitingService wai
     public async Task<object> Form(string id, CancellationToken ct) => Success(await followups.GetFormAsync(Actor, await RequestAccess.VisitorAsync(id, ct), null, false, ct));
 
     /// <summary>
-    /// 有资格组的跟进摘要列表，不包含邮箱和正文
+    /// 返回授权组内的跟进摘要与联系方式，不包含留言正文。
     /// </summary>
     [HttpGet("agents/followups")]
-    public async Task<object> Queue(string assistantConfigId, CancellationToken ct)
+    public async Task<object> Queue(string assistantConfigId, CancellationToken ct, int page = 1, int size = 100)
     {
         await RequestAccess.AgentListAsync(assistantConfigId, ct);
-        var result = await followups.QueueAsync(Actor, assistantConfigId, ct);
-        return Success(JsonSerializer.SerializeToElement(result, JsonDefaults.Options).GetProperty("followups"));
+        return Success(await followups.QueueAsync(Actor, assistantConfigId, page, size, ct));
     }
 
     /// <summary>

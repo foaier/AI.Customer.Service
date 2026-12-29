@@ -11,13 +11,27 @@ namespace AI.Customer.Service.Web.Controllers;
 /// <summary>
 /// 在线展示、同组改派和系统失败恢复 HTTP Adapter。
 /// </summary>
-/// <param name="request"> 正式客服准入 </param>
-/// <param name="availability"> 运行状态应用端口 </param>
-/// <param name="reception"> 接待应用端口 </param>
-/// <param name="configuration"> 成员只读端口 </param>
-/// <param name="accounts"> 用户中心只读核验 </param>
-/// <param name="tasks"> 任务只读 owner </param>
-/// <param name="processor"> 系统任务人工恢复 </param>
+/// <param name="request">
+/// 正式客服准入
+/// </param>
+/// <param name="availability">
+/// 运行状态应用端口
+/// </param>
+/// <param name="reception">
+/// 接待应用端口
+/// </param>
+/// <param name="configuration">
+/// 成员只读端口
+/// </param>
+/// <param name="accounts">
+/// 用户中心只读核验
+/// </param>
+/// <param name="tasks">
+/// 任务只读 owner
+/// </param>
+/// <param name="processor">
+/// 系统任务人工恢复
+/// </param>
 public sealed class AgentOperationsController(RequestAccess request, AvailabilityService availability, ReceptionService reception,
     IConfigurationRepository configuration, IAccountDirectory accounts, ITaskRepository tasks, ReliableTaskProcessor processor) : CustomerServiceControllerBase(request)
 {
@@ -83,20 +97,20 @@ public sealed class AgentOperationsController(RequestAccess request, Availabilit
     public async Task<object> SystemTasks(string assistantConfigId, CancellationToken ct)
     {
         await RequestAccess.AgentListAsync(assistantConfigId, ct);
-        var values = await tasks.ListAsync("SYSTEM_HANDOFF", ct);
-        return Success(values.Where(x => x.AssistantConfigId == assistantConfigId && x.State == DeliveryState.DEAD)
-            .Select(x => new { x.ConversationId, x.EventKey, x.State, x.Attempts, x.LastError, x.Version }));
+        var values = await tasks.FailedSystemHandoffsAsync(assistantConfigId, null, ct);
+        return Success(values.Select(x => new { x.ConversationId, x.EventKey, x.State, x.Attempts, x.LastError, x.Version }));
     }
 
     /// <summary>
-    /// 仅目标组织正式账号可恢复本会话 DEAD 系统任务。
+    /// 仅有效客服组成员可恢复指定助手会话中最终失败的系统任务。
     /// </summary>
     [HttpPost("agents/conversations/{id}/system-handoff/retry")]
     public async Task<object> Retry(string id, CancellationToken ct)
     {
         var scope = await RequestAccess.AgentAsync(id, ct);
-        var failed = (await tasks.ListAsync("SYSTEM_HANDOFF", ct))
-            .FirstOrDefault(x => x.ConversationId == id && x.State == DeliveryState.DEAD) ?? throw BusinessException.Conflict("没有可重试的失败任务");
+        await RequestAccess.AgentListAsync(scope.AssistantConfigId, ct);
+        var failed = (await tasks.FailedSystemHandoffsAsync(scope.AssistantConfigId, id, ct))
+            .FirstOrDefault() ?? throw BusinessException.Conflict("没有可重试的失败任务");
         return Success(await processor.RetrySystemAsync(Actor, scope, failed.EventKey, ct));
     }
 }

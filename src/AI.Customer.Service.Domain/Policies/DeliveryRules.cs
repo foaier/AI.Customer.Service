@@ -15,7 +15,7 @@ public static class DeliveryRules
     {
         if (task.State != DeliveryState.DEAD)
         {
-            throw BusinessException.Conflict("只有当前租户死信可以恢复");
+            throw BusinessException.Conflict("只有最终失败的任务可以恢复");
         }
         task.State = DeliveryState.PENDING;
         task.Attempts = 0;

@@ -10,10 +10,18 @@ namespace AI.Customer.Service.Web.Security;
 /// <summary>
 /// Web 身份解析，归属只能来自已验证声明和持久会话，不读取身份自报头。
 /// </summary>
-/// <param name="accessor"> 当前请求。 </param>
-/// <param name="options"> 认证声明映射。 </param>
-/// <param name="access"> 业务准入端口。 </param>
-/// <param name="conversations"> 会话范围只读端口。 </param>
+/// <param name="accessor">
+/// 当前请求。
+/// </param>
+/// <param name="options">
+/// 认证声明映射。
+/// </param>
+/// <param name="access">
+/// 业务准入端口。
+/// </param>
+/// <param name="conversations">
+/// 会话范围只读端口。
+/// </param>
 public sealed class RequestAccess(IHttpContextAccessor accessor, IOptions<AuthenticationOptions> options,
     AccessService access, IConversationRepository conversations)
 {
@@ -24,7 +32,7 @@ public sealed class RequestAccess(IHttpContextAccessor accessor, IOptions<Authen
         accessor.HttpContext?.TraceIdentifier ?? Guard.Id("trace"), options.Value);
 
     /// <summary>
-    /// 从指定已验证主体构造业务身份，供 WebSocket 首帧认证复用。
+    /// 从已验证的身份声明构造业务主体和追踪信息。
     /// </summary>
     public static Actor Resolve(ClaimsPrincipal principal, string trace, AuthenticationOptions options)
     {
@@ -50,7 +58,7 @@ public sealed class RequestAccess(IHttpContextAccessor accessor, IOptions<Authen
     public async Task<Scope> AgentAsync(string id, CancellationToken ct)
     {
         await access.RequireAccountAsync(Actor, ct);
-        return await access.AgentScopeAsync(Actor, id, conversations, ct);
+        return await access.AgentScopeAsync(id, conversations, ct);
     }
 
     /// <summary>
@@ -59,7 +67,14 @@ public sealed class RequestAccess(IHttpContextAccessor accessor, IOptions<Authen
     public Task AgentListAsync(string assistant, CancellationToken ct) => access.RequireAgentAsync(Actor, assistant, ct);
 
     /// <summary>
-    /// 配置管理员按目标组织外部关系授权，不以客户端页面角色授权。
+    /// 校验管理账号白名单及用户中心有效性，匿名会话和普通登录账号不能管理配置或导出会话。
     /// </summary>
-    public Task<Member> ManagerAsync(CancellationToken ct) => access.RequireAccountAsync(Actor, ct);
+    public Task<Member> ManagerAsync(CancellationToken ct)
+    {
+        var actor = Actor;
+        if (actor.GuestConversationId is not null ||
+            !options.Value.ManagerAccountIds.Any(account => string.Equals(account.Trim(), actor.AccountId, StringComparison.Ordinal)))
+            throw BusinessException.Forbidden("当前账号无权管理客服配置或导出会话");
+        return access.RequireAccountAsync(actor, ct);
+    }
 }

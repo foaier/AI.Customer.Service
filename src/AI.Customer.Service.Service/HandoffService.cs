@@ -11,21 +11,39 @@ namespace AI.Customer.Service.Service;
 /// <summary>
 /// 转人工申请和建议确认的应用编排，分类在事务外、路由冻结在事务内。
 /// </summary>
-/// <param name="repository"> 客服申请 owner。 </param>
+/// <param name="repository">
+/// 客服申请 owner。
+/// </param>
 /// <param name="configuration">
 /// 本地路由 owner。
 /// </param>
-/// <param name="transactions"> 共享事务。 </param>
-/// <param name="runtime"> Conversation 回复权端口。 </param>
-/// <param name="routing"> 动态客服组关键词和语义路由。 </param>
-/// <param name="conversations"> 最小真实历史端口。 </param>
-/// <param name="journal"> 幂等回执及可靠事件。 </param>
-/// <param name="waitingService"> 同事务保存访客确认的联系方式。 </param>
+/// <param name="transactions">
+/// 共享事务。
+/// </param>
+/// <param name="runtime">
+/// Conversation 回复权端口。
+/// </param>
+/// <param name="routing">
+/// 动态客服组关键词和语义路由。
+/// </param>
+/// <param name="conversations">
+/// 最小真实历史端口。
+/// </param>
+/// <param name="journal">
+/// 幂等回执及可靠事件。
+/// </param>
+/// <param name="waitingService">
+/// 同事务保存访客确认的联系方式。
+/// </param>
 /// <param name="clock">
 /// 本地时钟。
 /// </param>
-/// <param name="options"> 建议有效期规则。 </param>
-/// <param name="notifications"> 新申请同事务登记即时通知。 </param>
+/// <param name="options">
+/// 建议有效期规则。
+/// </param>
+/// <param name="notifications">
+/// 新申请同事务登记即时通知。
+/// </param>
 public sealed class HandoffService(IReceptionRepository repository, IConfigurationRepository configuration, IUnitOfWork transactions,
     ConversationRuntime runtime, GroupRoutingService routing, IConversationRepository conversations, CommandJournal journal,
     WaitingService waitingService, TimeProvider clock, IOptions<CustomerServiceOptions> options, HandoffNotificationService notifications)
@@ -37,10 +55,12 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
         CancellationToken ct, string? failedTurnId = null, string? email = null)
     {
         var contactEmail = source == TriggerSource.SYSTEM_POLICY ? null : RequireContactEmail(email);
+        object input = new { requestId = request, source, reason, email = contactEmail };
+        var replay = await journal.ReplayAsync(scope, actor, "REQUEST", request, input, ct);
+        if (replay is not null) return replay;
         var classification = await PrepareAsync(scope, ct);
         return await transactions.ExecuteAsync(async () =>
         {
-            object input = new { requestId = request, source, reason, email = contactEmail };
             var prior = await journal.ReplayAsync(scope, actor, "REQUEST", request, input, ct);
             if (prior is not null)
             {
@@ -86,7 +106,9 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
             throw BusinessException.Invalid("建议选择只能为 CONFIRM 或 DISMISS");
         }
         var email = command.Decision == "CONFIRM" ? Guard.Email(command.Email) : null;
-        var classification = await PrepareAsync(scope, ct);
+        var replay = await journal.ReplayAsync(scope, actor, "PROPOSAL:" + proposalId, command.RequestId, command, ct);
+        if (replay is not null) return replay;
+        var classification = command.Decision == "CONFIRM" ? await PrepareAsync(scope, ct) : null;
         return await transactions.ExecuteAsync(async () =>
         {
             var prior = await journal.ReplayAsync(scope, actor, "PROPOSAL:" + proposalId, command.RequestId, command, ct);
@@ -109,7 +131,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
             if (command.Decision == "CONFIRM")
             {
                 episode = await CreateInTransactionAsync(scope, conversation.PrincipalId, TriggerSource.AI_RECOMMENDATION_CONFIRMED,
-                    proposal.ReasonCode, classification, actor.TraceId, ct, email);
+                    proposal.ReasonCode, classification!, actor.TraceId, ct, email);
             }
             proposal.Status = command.Decision == "CONFIRM" ? ProposalStatus.CONFIRMED : ProposalStatus.DISMISSED;
             proposal.Version++;
@@ -169,9 +191,10 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
     {
         var config = await configuration.RoutingAsync(ct);
         var route = config?.Routes.SingleOrDefault(r => r.AssistantConfigId == scope.AssistantConfigId);
-        var selectedGroup = classification.Classification.GroupId is null ? null : config?.Groups.SingleOrDefault(group =>
-            group.Id == classification.Classification.GroupId && group.Enabled && group.Members.Count > 0 && route?.GroupIds.Contains(group.Id) == true);
-        selectedGroup ??= config?.Groups.SingleOrDefault(group => group.Id == route?.DefaultGroupId && group.Enabled && group.Members.Count > 0);
+        var eligible = config?.Groups.Where(group => group.Enabled && group.Members.Count > 0 &&
+            route?.GroupIds.Contains(group.Id) == true && !GroupRoutingService.IsExcluded(group, classification.Context)).ToList();
+        var selectedGroup = eligible?.SingleOrDefault(group => group.Id == classification.Group.Id)
+            ?? eligible?.SingleOrDefault(group => group.Id == route?.DefaultGroupId);
         if (config is null || route is null || selectedGroup is null)
         {
             throw BusinessException.Conflict("助手尚未配置有效默认组，或当前没有可接待客服");
@@ -201,7 +224,7 @@ public sealed class HandoffService(IReceptionRepository repository, IConfigurati
     }
 
     /// <summary>
-    /// 事务外按客服组关键词和管理员模型说明识别接待组，分类失败使用助手默认组。
+    /// 事务外按关键词和模型说明识别接待组；分类失败仅在默认组未被排除时降级。
     /// </summary>
     public async Task<GroupRoutingResult> PrepareAsync(Scope scope, CancellationToken ct)
     {
