@@ -8,7 +8,7 @@ namespace AI.Customer.Service.Service.Configuration;
 public sealed class CustomerServiceOptions
 {
     /// <summary>
-    /// 同租户组织客服并发接待上限，默认 5 个，合法范围 1 至 100。
+    /// 客服跨助手的并发接待上限，默认 5 个，合法范围 1 至 100。
     /// </summary>
     public int Capacity { get; set; } = 5;
 

@@ -29,7 +29,7 @@ public sealed class ConversationAccessService(IAssistantRegistry assistants, Con
     }
 
     /// <summary>
-    /// 凭据只授予原会话访客身份，任何组织、租户和主体均从持久授权解析。
+    /// 凭据只授予原会话访客身份，会话范围和主体均从持久授权解析。
     /// </summary>
     public async Task<AnonymousConversationAccess> AuthorizeAsync(string credential, string? session, CancellationToken ct)
     {

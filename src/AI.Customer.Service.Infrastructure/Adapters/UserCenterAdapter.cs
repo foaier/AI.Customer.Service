@@ -12,12 +12,16 @@ namespace AI.Customer.Service.Infrastructure.Adapters;
 /// <summary>
 /// 通过用户中心四个只读接口查询权威账号和组织关系。
 /// </summary>
-/// <param name="http"> 有超时且禁重定向的客户端。 </param>
-/// <param name="options"> 受控根地址和服务间认证。 </param>
+/// <param name="http">
+/// 有超时且禁重定向的客户端。
+/// </param>
+/// <param name="options">
+/// 受控根地址和服务间认证。
+/// </param>
 public sealed class UserCenterAdapter(HttpClient http, IOptions<UserCenterOptions> options) : IAccountDirectory
 {
     /// <summary>
-    /// 实时核验用户中心账号、租户和目标组织启用关系，并返回权威展示名称。
+    /// 向用户中心核验账号引用，并返回权威展示名称。
     /// </summary>
     public async Task<Member> RequireAsync(string account, CancellationToken ct)
     {
@@ -32,7 +36,7 @@ public sealed class UserCenterAdapter(HttpClient http, IOptions<UserCenterOption
     }
 
     /// <summary>
-    /// 按绑定租户、组织、关键词和页大小的游标查询人员组，拒绝跨组织记录。
+    /// 按绑定关键词和页大小的游标查询用户中心人员组。
     /// </summary>
     public async Task<DirectoryPage<DirectoryGroup>> GroupsAsync(string? keyword, string? cursor, int limit, CancellationToken ct)
     {
@@ -138,7 +142,7 @@ public sealed class UserCenterAdapter(HttpClient http, IOptions<UserCenterOption
     }
 
     /// <summary>
-    /// 游标绑定租户、组织、外部组、关键词和页大小。
+    /// 游标绑定外部组、关键词和页大小。
     /// </summary>
     private static string CursorScope(string group, string? keyword, int limit)
     {

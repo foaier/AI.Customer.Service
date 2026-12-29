@@ -7,11 +7,13 @@ namespace AI.Customer.Service.Infrastructure.Persistence;
 /// <summary>
 /// 只使用客服 owner 表的 ORM 聚合，历史窗口与当前积压分别查询。
 /// </summary>
-/// <param name="db"> 共享一致性事务上下文。 </param>
+/// <param name="db">
+/// 共享一致性事务上下文。
+/// </param>
 public sealed class ReceptionMetricsQuery(CustomerServiceDbContext db) : IReceptionMetricsQuery
 {
     /// <summary>
-    /// 按租户、组织和助手汇总指定时间窗口内的接待来源、状态及耗时，并统计全部当前积压。
+    /// 按助手汇总指定时间窗口内的接待来源、状态及耗时，并统计全部当前积压。
     /// </summary>
     public async Task<ReceptionMetrics> ReadAsync(string assistant, DateTime from, DateTime through, CancellationToken ct)
     {
@@ -64,7 +66,9 @@ public sealed class ReceptionMetricsQuery(CustomerServiceDbContext db) : IRecept
 /// <summary>
 /// Conversation owner 的 ORM 满意度聚合，不返回调查原文或访客引用。
 /// </summary>
-/// <param name="db"> 共享一致性事务上下文。 </param>
+/// <param name="db">
+/// 共享一致性事务上下文。
+/// </param>
 public sealed class SurveyMetricsQuery(CustomerServiceDbContext db) : ISurveyMetricsQuery
 {
     /// <summary>

@@ -8,7 +8,7 @@ namespace AI.Customer.Service.Domain.Ports;
 public interface IReceptionMetricsQuery
 {
     /// <summary>
-    /// 在完整租户组织助手范围内聚合最近历史和全部当前积压。
+    /// 在助手范围内聚合最近历史和全部当前积压。
     /// </summary>
     Task<ReceptionMetrics> ReadAsync(string assistant, DateTime from, DateTime through, CancellationToken ct);
 }

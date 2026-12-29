@@ -8,7 +8,7 @@ namespace AI.Customer.Service.Domain.Ports;
 public interface IAccountDirectory
 {
     /// <summary>
-    /// 实时核验账号、租户及目标组织启用关系。
+    /// 通过用户中心核验账号并取得权威展示名称。
     /// </summary>
     Task<Member> RequireAsync(string account, CancellationToken ct);
     /// <summary>
@@ -27,11 +27,11 @@ public interface IAccountDirectory
 public interface IAssistantRegistry
 {
     /// <summary>
-    /// 读取属于指定租户的可信助手，未知助手拒绝。
+    /// 读取服务端注册的可信助手，未知助手拒绝。
     /// </summary>
     AssistantDefinition Require(string assistant);
     /// <summary>
-    /// 列举指定租户可选择的可信助手。
+    /// 列举服务端注册的可选助手。
     /// </summary>
     IReadOnlyList<AssistantDefinition> List();
     /// <summary>
@@ -80,19 +80,35 @@ public interface IChatModel
 /// <summary>
 /// 模型输入，可信范围单独绑定，模型不得覆盖。
 /// </summary>
-/// <param name="Scope"> 完整可信范围。 </param>
-/// <param name="TurnId"> 服务端 AI 轮次。 </param>
-/// <param name="TraceId"> 跨调用追踪标识。 </param>
-/// <param name="History"> 最小成功历史。 </param>
-/// <param name="UserInput"> 当前原始用户输入。 </param>
+/// <param name="Scope">
+/// 完整可信范围。
+/// </param>
+/// <param name="TurnId">
+/// 服务端 AI 轮次。
+/// </param>
+/// <param name="TraceId">
+/// 跨调用追踪标识。
+/// </param>
+/// <param name="History">
+/// 最小成功历史。
+/// </param>
+/// <param name="UserInput">
+/// 当前原始用户输入。
+/// </param>
 public sealed record ModelRequest(Scope Scope, string TurnId, string TraceId, IReadOnlyList<AiTurn> History, string UserInput);
 
 /// <summary>
 /// 模型的文本或受限工具候选，工具字段仍需服务端验证。
 /// </summary>
-/// <param name="Text"> 可展示文本增量。 </param>
-/// <param name="ToolName"> 白名单工具名。 </param>
-/// <param name="Arguments"> 工具 JSON 参数，不含可信身份。 </param>
+/// <param name="Text">
+/// 可展示文本增量。
+/// </param>
+/// <param name="ToolName">
+/// 白名单工具名。
+/// </param>
+/// <param name="Arguments">
+/// 工具 JSON 参数，不含可信身份。
+/// </param>
 public sealed record ModelDelta(string? Text, string? ToolName = null, string? Arguments = null);
 
 /// <summary>

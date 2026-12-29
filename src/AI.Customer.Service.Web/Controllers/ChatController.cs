@@ -14,11 +14,21 @@ namespace AI.Customer.Service.Web.Controllers;
 /// <summary>
 /// AI 会话 Adapter，提供页面接口和 SSE 响应信封。
 /// </summary>
-/// <param name="request"> 正式登录身份 </param>
-/// <param name="assistants"> 可信助手注册表 </param>
-/// <param name="runtime"> Conversation owner </param>
-/// <param name="conversations"> 最小真实历史 </param>
-/// <param name="chat"> 模型与工具编排 </param>
+/// <param name="request">
+/// 正式登录身份
+/// </param>
+/// <param name="assistants">
+/// 可信助手注册表
+/// </param>
+/// <param name="runtime">
+/// Conversation owner
+/// </param>
+/// <param name="conversations">
+/// 最小真实历史
+/// </param>
+/// <param name="chat">
+/// 模型与工具编排
+/// </param>
 [ApiController]
 [Authorize]
 [Route("api")]
@@ -26,7 +36,7 @@ public sealed class ChatController(RequestAccess request, IAssistantRegistry ass
     IConversationRepository conversations, ChatService chat) : ControllerBase
 {
     /// <summary>
-    /// 查询当前租户注册的助手，兼容设置页最小列表。
+    /// 返回服务端注册的助手列表，供前端选择助手。
     /// </summary>
     [HttpGet("assistant/config/list")]
     [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]

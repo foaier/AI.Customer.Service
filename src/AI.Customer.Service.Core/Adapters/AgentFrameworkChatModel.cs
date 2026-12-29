@@ -18,8 +18,12 @@ namespace AI.Customer.Service.Core.Adapters;
 /// <summary>
 /// 使用 Microsoft Agent Framework 执行客服 Agent、流式生成、工具循环和主题分类
 /// </summary>
-/// <param name="http"> 工厂管理连接池的模型 HTTP 客户端 </param>
-/// <param name="options"> 服务端模型端点、凭据和提示词 </param>
+/// <param name="http">
+/// 工厂管理连接池的模型 HTTP 客户端
+/// </param>
+/// <param name="options">
+/// 服务端模型端点、凭据和提示词
+/// </param>
 public sealed class AgentFrameworkChatModel(HttpClient http, IOptions<ModelOptions> options) : IChatModel
 {
     /// <summary>
@@ -191,7 +195,7 @@ public sealed class AgentFrameworkChatModel(HttpClient http, IOptions<ModelOptio
     }
 
     /// <summary>
-    /// 仅采用相同完整范围的成功轮次，避免框架会话引入第二份跨租户历史
+    /// 仅采用同一会话和助手范围的成功轮次，避免混入其他会话历史
     /// </summary>
     private static IReadOnlyList<ChatMessage> Messages(ModelRequest input)
     {
