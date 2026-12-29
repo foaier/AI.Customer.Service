@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using AI.Customer.Service.Common;
 using AI.Customer.Service.Web.Quartz;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -93,13 +94,14 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
         var scheduler = await SchedulerAsync(ct);
         var jobHeaders = await ReadAllJobsAsync(scheduler, ct);
         var triggerHeaders = await ReadAllTriggersAsync(scheduler, ct);
+        var triggersByJob = triggerHeaders.ToLookup(trigger => trigger.JobKey);
         var searchValue = search?.Trim();
         var result = new List<QuartzJobSummary>(jobHeaders.Count);
         foreach (var header in jobHeaders)
         {
             var detail = await scheduler.GetJobDetail(header.Key, ct);
             if (detail is null) continue;
-            var triggers = triggerHeaders.Where(trigger => trigger.JobKey == header.Key).ToArray();
+            var triggers = triggersByJob[header.Key].ToArray();
             var typeId = TypeId(detail.JobType.Type);
             if (!string.IsNullOrEmpty(searchValue) &&
                 !string.Join(' ', header.Key.Group, header.Key.Name, typeId, detail.Description).Contains(searchValue, StringComparison.OrdinalIgnoreCase)) continue;
@@ -307,7 +309,7 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
         if (!await scheduler.Exists(key, ct))
         {
             var job = JobBuilder.Create().OfType(QuartzJobCatalog.Resolve(entry.TypeId)).WithIdentity(key).WithDescription(entry.TypeId).StoreDurably().Build();
-            var trigger = DefaultTrigger(triggerKey, job, entry.Seconds);
+            var trigger = DefaultTrigger(triggerKey, job.Key, entry.Seconds);
             await scheduler.ScheduleJob(job, trigger, cancellationToken: ct);
         }
         else if (!await scheduler.Exists(triggerKey, ct))
@@ -406,7 +408,7 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
     public async Task<IActionResult> PauseTrigger(string group, string name, CancellationToken ct)
     {
         var scheduler = await SchedulerAsync(ct);
-        var key = Key(group, name, trigger: true);
+        var key = RequireTriggerKey(group, name);
         if (!await scheduler.Exists(key, ct)) return NotFound(new { code = "TRIGGER_NOT_FOUND" });
         await scheduler.PauseTrigger(key, ct);
         return NoContent();
@@ -428,7 +430,7 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
     public async Task<IActionResult> ResumeTrigger(string group, string name, CancellationToken ct)
     {
         var scheduler = await SchedulerAsync(ct);
-        var key = Key(group, name, trigger: true);
+        var key = RequireTriggerKey(group, name);
         if (!await scheduler.Exists(key, ct)) return NotFound(new { code = "TRIGGER_NOT_FOUND" });
         await scheduler.ResumeTrigger(key, ct);
         return NoContent();
@@ -454,7 +456,7 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
     {
         if (!confirmation.Confirm) return BadRequest(new { code = "CONFIRMATION_REQUIRED" });
         var scheduler = await SchedulerAsync(ct);
-        var key = Key(group, name, trigger: true);
+        var key = RequireTriggerKey(group, name);
         if (!await scheduler.Exists(key, ct)) return NotFound(new { code = "TRIGGER_NOT_FOUND" });
         return await scheduler.UnscheduleJob(key, ct) ? NoContent() : Conflict(new { code = "TRIGGER_DELETE_FAILED" });
     }
@@ -722,13 +724,6 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
     };
 
     /// <summary>
-    /// 创建缺省扫描周期，并跳过停机期间已经错过的轮次。
-    /// </summary>
-    private static ITrigger DefaultTrigger(TriggerKey key, IJobDetail job, int seconds) => TriggerBuilder.Create()
-        .WithIdentity(key).ForJob(job).StartNow().WithSchedule(SimpleScheduleBuilder.Create().WithInterval(TimeSpan.FromSeconds(seconds))
-            .RepeatForever().WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount)).Build();
-
-    /// <summary>
     /// 为现有内置任务创建缺失的默认触发器。
     /// </summary>
     private static ITrigger DefaultTrigger(TriggerKey key, JobKey job, int seconds) => TriggerBuilder.Create()
@@ -738,13 +733,13 @@ public sealed partial class QuartzDashboardController(IServiceProvider services,
     /// <summary>
     /// 验证名称后构造 Quartz JobKey。
     /// </summary>
-    private static JobKey Key(string group, string name) => TryKey(group, name, out var key) ? key : throw new ArgumentException("Quartz 键格式无效");
+    private static JobKey Key(string group, string name) => TryKey(group, name, out var key) ? key : throw BusinessException.Invalid("Quartz 键格式无效");
 
     /// <summary>
     /// 验证名称后构造 Quartz TriggerKey。
     /// </summary>
-    private static TriggerKey Key(string group, string name, bool trigger) =>
-        trigger && ValidKeyPart(group) && ValidKeyPart(name) ? new TriggerKey(name, group) : throw new ArgumentException("Quartz 触发器键格式无效");
+    private static TriggerKey RequireTriggerKey(string group, string name) =>
+        TryTriggerKey(group, name, out var key) ? key : throw BusinessException.Invalid("Quartz 触发器键格式无效");
 
     /// <summary>
     /// 校验任务名和分组并输出任务键。

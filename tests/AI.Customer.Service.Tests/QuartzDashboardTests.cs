@@ -35,6 +35,10 @@ public sealed class QuartzDashboardTests
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/quartz/scheduler")).StatusCode);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await regular.GetAsync("/api/quartz/scheduler")).StatusCode);
             Assert.AreEqual(HttpStatusCode.OK, (await anonymous.GetAsync("/quartz")).StatusCode);
+            using (var response = await admin.GetAsync("/api/quartz/jobs/invalid!/name"))
+                Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+            using (var response = await admin.PostAsJsonAsync("/api/quartz/triggers/invalid!/name/pause", new { }))
+                Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
 
             using (var response = await admin.GetAsync("/api/quartz/scheduler"))
             {
@@ -181,8 +185,8 @@ public sealed class QuartzDashboardTests
                 calendarName = (string?)null
             };
             foreach (var interval in new[] { 0, 31_536_001 })
-            using (var response = await SendAsync(admin, HttpMethod.Put, triggerPath, SimpleRequest(interval)))
-                Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+                using (var response = await SendAsync(admin, HttpMethod.Put, triggerPath, SimpleRequest(interval)))
+                    Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
             using (var response = await SendAsync(admin, HttpMethod.Put, triggerPath, new
             {
                 jobGroup = "manual",
