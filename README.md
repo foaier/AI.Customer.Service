@@ -1,6 +1,6 @@
 # AI.Customer.Service
 
-智能客服 **.NET 10 + Microsoft Agent Framework 1.28.0** 项目，包含 AI 文本咨询、转人工建议与确认、接单/首响/消息/结束、WebSocket、分组路由、营业日历、等待及邮箱跟进、留言认领、最终邮件回复/结案、满意度、可靠任务和分页导出。
+智能客服 **.NET 10 + Microsoft Agent Framework 1.28.0** 项目，包含 AI 文本咨询、转人工建议与确认、接单/首响/消息/结束、SignalR 实时通知、分组路由、营业日历、等待及邮箱跟进、留言认领、最终邮件回复/结案、满意度、可靠任务和分页导出。
 
 前端位于 [`frontend/`](frontend/README.md)，使用 React、TypeScript、Vite 和 React Router，按应用层、业务功能和共享能力组织。目录约定、本地启动和前端验证命令见前端说明。
 
@@ -41,7 +41,7 @@ dotnet run --project src/AI.Customer.Service.Web
 | `AI.Customer.Service.Infrastructure` | EF Core 仓储、事务、用户中心和通知 Adapter |
 | `AI.Customer.Service.Core`           | 会话回复权、轮次围栏、MAF Agent 和工具     |
 | `AI.Customer.Service.Service`        | 客服应用编排与恢复 Worker                  |
-| `AI.Customer.Service.Web`            | JWT、Controller、SSE、WebSocket 和静态页面 |
+| `AI.Customer.Service.Web`            | JWT、Controller、SSE、SignalR 和静态页面   |
 | `AI.Customer.Service.Tests`          | HTTP、数据库、并发、WebSocket 及协议回归   |
 | `AI.Customer.Service.Schema`         | 不连接数据库的离线 DDL 生成工具            |
 
