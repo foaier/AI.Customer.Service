@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BellRing, RefreshCw, Save, Send } from "lucide-react";
 import { ApiError, post, put, request } from "@/shared/api/client";
+import type { Group } from "@/shared/types/customer-service";
 
 type ConfigGroup = {
     id: string;
@@ -28,11 +29,11 @@ type ChatConfiguration = {
     groups: ConfigGroup[];
 };
 
-export default function ChatNotifications() {
+export default function ChatNotifications({ groups }: { groups: Pick<Group, "id" | "name" | "enabled">[] }) {
     const path = `/customer-service/configuration/chat-notifications`;
     const [saved, setSaved] = useState<ChatConfiguration | null>(null);
     const [draft, setDraft] = useState<Record<string, string>>({});
-    const [dirtyHooks, setDirtyHooks] = useState<string[]>([]);
+    const [clearGroupIds, setClearGroupIds] = useState<string[]>([]);
     const [enabled, setEnabled] = useState(false);
     const [publicBaseUrl, setPublicBaseUrl] = useState("");
     const [deliveries, setDeliveries] = useState<Record<string, Delivery[]>>({});
@@ -46,7 +47,7 @@ export default function ChatNotifications() {
     function accept(value: ChatConfiguration) {
         setSaved(value);
         setDraft(Object.fromEntries(value.groups.map((group) => [group.id, ""])));
-        setDirtyHooks([]);
+        setClearGroupIds([]);
         setEnabled(value.enabled);
         setPublicBaseUrl(value.publicBaseUrl || "");
     }
@@ -77,9 +78,22 @@ export default function ChatNotifications() {
         return () => controller.abort();
     }, [path, revision]);
 
+    const configuredGroups: ConfigGroup[] = groups.map((group) => ({
+        hookConfigured: false,
+        maskedHook: null,
+        hookVersion: 0,
+        ...saved?.groups.find((item) => item.id === group.id),
+        ...group,
+    }));
+    const groupHooks = Object.fromEntries(
+        groups.filter((group) => draft[group.id]?.trim()).map((group) => [group.id, draft[group.id].trim()]),
+    );
     const changed =
         saved &&
-        (dirtyHooks.length > 0 || enabled !== saved.enabled || publicBaseUrl.trim() !== (saved.publicBaseUrl || ""));
+        (Object.keys(groupHooks).length > 0 ||
+            clearGroupIds.length > 0 ||
+            enabled !== saved.enabled ||
+            publicBaseUrl.trim() !== (saved.publicBaseUrl || ""));
 
     const save = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -88,13 +102,6 @@ export default function ChatNotifications() {
         setError("");
         setNotice("");
         try {
-            const groupHooks = Object.fromEntries(
-                dirtyHooks.filter((id) => (draft[id] || "").trim().length > 0).map((id) => [id, draft[id].trim()]),
-            );
-            const clearGroupIds = dirtyHooks.filter(
-                (id) =>
-                    !(draft[id] || "").trim() && saved.groups.some((group) => group.id === id && group.hookConfigured),
-            );
             const value = await put<ChatConfiguration>(path, {
                 version: saved.version,
                 enabled,
@@ -189,95 +196,99 @@ export default function ChatNotifications() {
             <p className="settings-footnote">
                 每个客服组可以单独配置 Hook ID。留空保留现有接收人，点“移除”才会清除凭据。
             </p>
-            {saved?.groups.map((group) => (
-                <section className="chat-group-notification" key={group.id}>
-                    <div className="chat-group-notification__heading">
-                        <div>
-                            <strong>{group.name}</strong>
-                            <small>{group.enabled ? "接单中" : "已停止接单"}</small>
+            {saved &&
+                configuredGroups.map((group) => (
+                    <section className="chat-group-notification" key={group.id}>
+                        <div className="chat-group-notification__heading">
+                            <div>
+                                <strong>{group.name}</strong>
+                                <small>{group.enabled ? "接单中" : "已停止接单"}</small>
+                            </div>
+                            <div className="chat-group-notification__actions">
+                                <button
+                                    type="button"
+                                    className="button button--quiet button--small"
+                                    disabled={loading || saving || !group.enabled || !group.hookConfigured}
+                                    onClick={() => void testGroup(group)}
+                                >
+                                    <Send size={14} /> 测试推送
+                                </button>
+                                <button
+                                    type="button"
+                                    className="button button--quiet button--small"
+                                    disabled={loading || saving}
+                                    onClick={() => void loadDeliveries(group.id)}
+                                >
+                                    通知记录
+                                </button>
+                            </div>
                         </div>
-                        <div className="chat-group-notification__actions">
-                            <button
-                                type="button"
-                                className="button button--quiet button--small"
-                                disabled={loading || saving || !group.enabled || !group.hookConfigured}
-                                onClick={() => void testGroup(group)}
-                            >
-                                <Send size={14} /> 测试推送
-                            </button>
+                        <label className="chat-notification-field">
+                            <span>群机器人 Hook ID</span>
+                            <input
+                                value={draft[group.id] || ""}
+                                onChange={(event) => {
+                                    const value = event.target.value;
+                                    setDraft((current) => ({ ...current, [group.id]: value }));
+                                    setClearGroupIds((current) => current.filter((id) => id !== group.id));
+                                }}
+                                disabled={loading || saving}
+                                pattern={"[A-Za-z0-9_\\-]{10,200}"}
+                                maxLength={200}
+                                autoComplete="new-password"
+                                placeholder={
+                                    group.hookConfigured ? `已配置 ${group.maskedHook}；输入新值可替换` : "尚未配置"
+                                }
+                            />
+                        </label>
+                        {group.hookConfigured && (
                             <button
                                 type="button"
                                 className="button button--quiet button--small"
                                 disabled={loading || saving}
-                                onClick={() => void loadDeliveries(group.id)}
+                                onClick={() => {
+                                    setDraft((current) => ({ ...current, [group.id]: "" }));
+                                    setClearGroupIds((current) =>
+                                        current.includes(group.id)
+                                            ? current.filter((id) => id !== group.id)
+                                            : [...current, group.id],
+                                    );
+                                }}
                             >
-                                通知记录
+                                {clearGroupIds.includes(group.id) ? "撤销移除通知接收人" : "移除此组的通知接收人"}
                             </button>
-                        </div>
-                    </div>
-                    <label className="chat-notification-field">
-                        <span>群机器人 Hook ID</span>
-                        <input
-                            value={draft[group.id] || ""}
-                            onChange={(event) => {
-                                const value = event.target.value;
-                                setDraft((current) => ({ ...current, [group.id]: value }));
-                                setDirtyHooks((current) =>
-                                    current.includes(group.id) ? current : [...current, group.id],
-                                );
-                            }}
-                            disabled={loading || saving}
-                            pattern="[A-Za-z0-9_\\-]{10,200}"
-                            maxLength={200}
-                            autoComplete="new-password"
-                            placeholder={
-                                group.hookConfigured ? `已配置 ${group.maskedHook}；输入新值可替换` : "尚未配置"
-                            }
-                        />
-                    </label>
-                    {group.hookConfigured && (
-                        <button
-                            type="button"
-                            className="button button--quiet button--small"
-                            disabled={loading || saving}
-                            onClick={() => {
-                                setDraft((current) => ({ ...current, [group.id]: "" }));
-                                setDirtyHooks((current) =>
-                                    current.includes(group.id) ? current : [...current, group.id],
-                                );
-                            }}
-                        >
-                            移除此组的通知接收人
-                        </button>
-                    )}
-                    {deliveryGroup === group.id && deliveries[group.id] && (
-                        <div className="chat-delivery-list">
-                            {deliveries[group.id].length === 0 ? (
-                                <span className="settings-footnote">暂无通知记录。</span>
-                            ) : (
-                                deliveries[group.id].map((delivery) => (
-                                    <div className="chat-delivery-row" key={delivery.eventKey}>
-                                        <span>
-                                            {new Date(delivery.createdAt).toLocaleString()} · {delivery.state}
-                                            {delivery.lastError ? ` · ${delivery.lastError}` : ""}
-                                        </span>
-                                        {delivery.state === "DEAD" && (
-                                            <button
-                                                type="button"
-                                                className="button button--quiet button--small"
-                                                disabled={saving}
-                                                onClick={() => void retry(delivery)}
-                                            >
-                                                重试
-                                            </button>
-                                        )}
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    )}
-                </section>
-            ))}
+                        )}
+                        {clearGroupIds.includes(group.id) && (
+                            <p className="settings-footnote">保存后将移除此组的通知接收人。</p>
+                        )}
+                        {deliveryGroup === group.id && deliveries[group.id] && (
+                            <div className="chat-delivery-list">
+                                {deliveries[group.id].length === 0 ? (
+                                    <span className="settings-footnote">暂无通知记录。</span>
+                                ) : (
+                                    deliveries[group.id].map((delivery) => (
+                                        <div className="chat-delivery-row" key={delivery.eventKey}>
+                                            <span>
+                                                {new Date(delivery.createdAt).toLocaleString()} · {delivery.state}
+                                                {delivery.lastError ? ` · ${delivery.lastError}` : ""}
+                                            </span>
+                                            {delivery.state === "DEAD" && (
+                                                <button
+                                                    type="button"
+                                                    className="button button--quiet button--small"
+                                                    disabled={saving}
+                                                    onClick={() => void retry(delivery)}
+                                                >
+                                                    重试
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        )}
+                    </section>
+                ))}
             {error && (
                 <p className="inline-error" role="alert">
                     {error}

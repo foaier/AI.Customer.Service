@@ -346,6 +346,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .assistant-group-routing { display: grid; grid-template-columns: minmax(150px,.7fr) minmax(220px,1fr); gap: 12px 20px; align-items: end; padding: 18px 0; border-bottom: 1px solid var(--line); }
 .assistant-group-routing > strong, .assistant-group-routing > .settings-footnote { align-self: center; }
 .assistant-group-routing > .settings-footnote { grid-column: 2; }
+.assistant-route-impact { display: grid; gap: 12px; padding: 18px; margin: 16px 0; border: 1px solid var(--line); border-radius: 9px; background: #fff9ee; font-size: 12px; }
+.assistant-route-impact label { display: grid; gap: 7px; overflow-wrap: anywhere; }
+.assistant-route-impact p { margin: 0; }
 .chat-group-notification { padding: 16px 0; border-top: 1px solid var(--line); }
 .chat-group-notification__heading, .chat-group-notification__heading > div, .chat-group-notification__actions, .chat-delivery-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .chat-group-notification__heading strong { display: block; font-size: 12px; font-weight: 600; }

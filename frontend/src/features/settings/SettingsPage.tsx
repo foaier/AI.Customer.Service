@@ -16,9 +16,19 @@ import { post, put, request } from "@/shared/api/client";
 import type { Assistant, Calendar, CalendarSlot, Group, Routing } from "@/shared/types/customer-service";
 import ChatNotifications from "@/features/settings/components/ChatNotifications";
 
+function normalizeKeywords(groups: Group[]): Group[] {
+    return groups.map((group) => ({
+        ...group,
+        matchKeywords: group.matchKeywords.map((word) => word.trim()).filter(Boolean),
+        excludedKeywords: group.excludedKeywords.map((word) => word.trim()).filter(Boolean),
+    }));
+}
+
 export default function Settings({ assistant }: { assistant: Assistant }) {
     const assistantId = assistant.assistantConfigId || assistant.configId || assistant.id;
     const [routing, setRouting] = useState<Routing | null>(null);
+    const [notificationGroups, setNotificationGroups] = useState<Group[]>([]);
+    const [routeReplacements, setRouteReplacements] = useState<Record<string, string>>({});
     const [calendar, setCalendar] = useState<Calendar | null>(null);
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
     const [defaultGroupId, setDefaultGroupId] = useState("");
@@ -45,6 +55,8 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                 request<Calendar>(`/customer-service/configuration/calendar`),
             ]);
             setRouting(routingState);
+            setNotificationGroups(routingState.groups);
+            setRouteReplacements({});
             setCalendar({
                 ...calendarState,
                 workingDays: calendarState.workingDays?.length ? calendarState.workingDays : [1, 2, 3, 4, 5],
@@ -56,7 +68,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
             const available = routingState.groups
                 .filter((group) => group.enabled && group.members.length > 0)
                 .map((group) => group.id);
-            const assigned = existing?.groupIds.filter((id) => available.includes(id)) ?? available;
+            const assigned = existing?.groupIds.filter((id) => available.includes(id)) ?? [];
             setSelectedGroupIds(assigned);
             setDefaultGroupId(
                 existing?.defaultGroupId && assigned.includes(existing.defaultGroupId)
@@ -160,16 +172,38 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
         if (!next.includes(defaultGroupId)) setDefaultGroupId(next[0] || "");
     };
 
+    const availableGroups = routing?.groups.filter((group) => group.enabled && group.members.length > 0) ?? [];
+    const availableIds = new Set(availableGroups.map((group) => group.id));
+    const affectedRoutes =
+        routing?.routes.filter(
+            (route) => route.assistantConfigId !== assistantId && route.groupIds.some((id) => !availableIds.has(id)),
+        ) ?? [];
+
     const saveRouting = async (event: FormEvent) => {
         event.preventDefault();
         if (!routing) return;
         setSaving(true);
         setError("");
         try {
-            const availableGroupIds = selectedGroupIds.filter((id) =>
-                routing.groups.some((group) => group.id === id && group.enabled && group.members.length > 0),
-            );
-            const routes = routing.routes.filter((item) => item.assistantConfigId !== assistantId);
+            const availableGroupIds = selectedGroupIds.filter((id) => availableIds.has(id));
+            const routes: Routing["routes"] = [];
+            for (const route of routing.routes.filter((item) => item.assistantConfigId !== assistantId)) {
+                const groupIds = route.groupIds.filter((id) => availableIds.has(id));
+                if (groupIds.includes(route.defaultGroupId)) {
+                    routes.push({ ...route, groupIds });
+                    continue;
+                }
+                const replacement = routeReplacements[route.assistantConfigId];
+                if (groupIds.length === 0 && replacement === "STOP_HANDOFF") continue;
+                if (!availableIds.has(replacement) || (groupIds.length > 0 && !groupIds.includes(replacement))) {
+                    throw new Error(`请为助手 ${route.assistantConfigId} 选择替代默认组，或明确停止其人工接待。`);
+                }
+                routes.push({
+                    ...route,
+                    groupIds: groupIds.length > 0 ? groupIds : [replacement],
+                    defaultGroupId: replacement,
+                });
+            }
             if (availableGroupIds.length > 0) {
                 routes.push({
                     assistantConfigId: assistantId,
@@ -179,10 +213,16 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
             }
             const result = await put<Routing>(`/customer-service/configuration`, {
                 version: routing.version,
-                groups: routing.groups,
+                groups: normalizeKeywords(routing.groups),
                 routes,
             });
             setRouting(result);
+            setNotificationGroups(result.groups);
+            setRouteReplacements({});
+            setSelectedGroupIds(availableGroupIds);
+            setDefaultGroupId(
+                result.routes.find((route) => route.assistantConfigId === assistantId)?.defaultGroupId || "",
+            );
             setNotice("分组与助手路由已保存。");
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "配置保存失败，请刷新后核对版本");
@@ -272,7 +312,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
             }>(`/customer-service/configuration/preview`, {
                 assistantConfigId: assistantId,
                 context: previewText,
-                groups: routing?.groups,
+                groups: routing ? normalizeKeywords(routing.groups) : [],
                 route: {
                     assistantConfigId: assistantId,
                     groupIds: selectedGroupIds,
@@ -406,10 +446,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                                                 value={group.matchKeywords.join("\n")}
                                                 onChange={(event) =>
                                                     updateGroup(index, {
-                                                        matchKeywords: event.target.value
-                                                            .split(/\r?\n/)
-                                                            .map((item) => item.trim())
-                                                            .filter(Boolean),
+                                                        matchKeywords: event.target.value.split(/\r?\n/),
                                                     })
                                                 }
                                                 placeholder="例如：发票\n开票\n账单"
@@ -423,10 +460,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                                                 value={group.excludedKeywords.join("\n")}
                                                 onChange={(event) =>
                                                     updateGroup(index, {
-                                                        excludedKeywords: event.target.value
-                                                            .split(/\r?\n/)
-                                                            .map((item) => item.trim())
-                                                            .filter(Boolean),
+                                                        excludedKeywords: event.target.value.split(/\r?\n/),
                                                     })
                                                 }
                                                 placeholder="例如：招聘"
@@ -508,8 +542,51 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                             </label>
                             <span className="settings-footnote">
                                 先选择客服组并关联至少一名成员，才能加入此助手的路由。
+                                {selectedGroupIds.every((id) => !availableIds.has(id)) &&
+                                    " 当前未分配可用组，保存后此助手暂停人工接待。"}
                             </span>
                         </div>
+                        {affectedRoutes.length > 0 && (
+                            <section className="assistant-route-impact" aria-label="受影响的助手路由">
+                                <strong>共享分组变更会影响以下助手</strong>
+                                <p className="settings-footnote">
+                                    停用或移除全部成员的组将从这些助手的路由中移除。默认组失效时，请选择后续接待方式。
+                                </p>
+                                {affectedRoutes.map((route) => {
+                                    const remaining = availableGroups.filter((group) =>
+                                        route.groupIds.includes(group.id),
+                                    );
+                                    return remaining.some((group) => group.id === route.defaultGroupId) ? (
+                                        <p key={route.assistantConfigId}>
+                                            助手 {route.assistantConfigId}：保留现有默认组，移除不可用组。
+                                        </p>
+                                    ) : (
+                                        <label key={route.assistantConfigId}>
+                                            助手 {route.assistantConfigId} 的替代默认组
+                                            <select
+                                                value={routeReplacements[route.assistantConfigId] || ""}
+                                                onChange={(event) =>
+                                                    setRouteReplacements((current) => ({
+                                                        ...current,
+                                                        [route.assistantConfigId]: event.target.value,
+                                                    }))
+                                                }
+                                            >
+                                                <option value="">请选择后续接待方式</option>
+                                                {(remaining.length > 0 ? remaining : availableGroups).map((group) => (
+                                                    <option key={group.id} value={group.id}>
+                                                        {group.name}
+                                                    </option>
+                                                ))}
+                                                {remaining.length === 0 && (
+                                                    <option value="STOP_HANDOFF">停止此助手的人工接待</option>
+                                                )}
+                                            </select>
+                                        </label>
+                                    );
+                                })}
+                            </section>
+                        )}
                         <div className="directory-adder">
                             <div className="directory-adder-title">
                                 <span>
@@ -605,7 +682,7 @@ export default function Settings({ assistant }: { assistant: Assistant }) {
                         </div>
                     </form>
 
-                    <ChatNotifications key={`${assistantId}-${routing.version}`} />
+                    <ChatNotifications groups={notificationGroups} />
 
                     <section className="settings-section route-preview-section">
                         <div className="settings-section-heading">
