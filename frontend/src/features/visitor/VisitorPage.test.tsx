@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import VisitorPage from "./VisitorPage";
 import { post, request, streamChat } from "@/shared/api/client";
+import { connectVisitorRealtime } from "@/shared/realtime/visitorConnection";
 
 vi.mock("@/shared/api/client", () => ({ post: vi.fn(), request: vi.fn(), streamChat: vi.fn() }));
 vi.mock("@/shared/realtime/visitorConnection", () => ({ connectVisitorRealtime: vi.fn(() => () => undefined) }));
@@ -45,6 +46,7 @@ describe("offline handoff recovery", () => {
                 return submittedRequestId ? { requestId: submittedRequestId, content: pending.content } : { form: {} };
             }
             if (path.endsWith("/survey")) return { survey: null };
+            if (path.includes("/messages?")) return { messages: [] };
             if (path.endsWith("/waiting"))
                 return { version: 3, state: submittedRequestId ? "FOLLOW_UP" : "NEED_EMAIL" };
             throw new Error(`Unexpected request: ${path}`);
@@ -127,5 +129,77 @@ describe("offline handoff recovery", () => {
         expect(sessionStorage.getItem(payloadKey)).toBeNull();
         expect(screen.queryByRole("button", { name: "提交留言" })).not.toBeInTheDocument();
         expect(post).not.toHaveBeenCalled();
+    });
+
+    it("接待结束后重新打开页面仍补齐全部人工消息", async () => {
+        hasEpisode = true;
+        const original = vi.mocked(request).getMockImplementation()!;
+        vi.mocked(request).mockImplementation(async (path, init) => {
+            if (path.includes("/messages?")) {
+                const after = Number(new URL(path, "http://test").searchParams.get("afterSeq"));
+                return {
+                    messages: Array.from({ length: after === 0 ? 100 : 1 }, (_, index) => ({
+                        seq: after + index + 1,
+                        messageId: `history-${after + index + 1}`,
+                        senderRole: "AGENT",
+                        content: `人工记录-${after + index + 1}`,
+                    })),
+                };
+            }
+            return original(path, init);
+        });
+        renderVisitor();
+        expect(await screen.findByText("人工记录-101")).toBeInTheDocument();
+        expect(screen.getByText("人工记录-1")).toBeInTheDocument();
+    });
+
+    it("迟到的旧快照不会把人工服务状态回退到等待接入", async () => {
+        let complete!: (value: unknown) => void;
+        const delayed = new Promise((resolve) => {
+            complete = resolve;
+        });
+        let latestReads = 0;
+        const original = vi.mocked(request).getMockImplementation()!;
+        vi.mocked(request).mockImplementation(async (path, init) => {
+            if (path.endsWith("/handoffs/latest")) {
+                latestReads++;
+                if (latestReads === 2) return delayed;
+                return { episode: { ...closedEpisode, status: latestReads >= 3 ? "ACTIVE" : "REQUESTED" } };
+            }
+            return original(path, init);
+        });
+        renderVisitor();
+        await waitFor(() => expect(connectVisitorRealtime).toHaveBeenCalledTimes(1));
+        const listener = vi.mocked(connectVisitorRealtime).mock.calls[0][1];
+        listener.onConversationChanged("old");
+        await waitFor(() => expect(latestReads).toBe(2));
+        listener.onConversationChanged("new");
+        await screen.findAllByText("人工服务中");
+        await act(async () => {
+            complete({ episode: { ...closedEpisode, status: "REQUESTED" } });
+        });
+        expect(screen.getAllByText("人工服务中").length).toBeGreaterThan(0);
+        expect(screen.queryAllByText("等待客服接入")).toHaveLength(0);
+    });
+
+    it("AI失败前已订阅会话，后台转人工事件能更新页面", async () => {
+        const user = userEvent.setup();
+        let created = false;
+        const original = vi.mocked(request).getMockImplementation()!;
+        vi.mocked(request).mockImplementation(async (path, init) => {
+            if (path.endsWith("/handoffs/latest") && created)
+                return { episode: { ...closedEpisode, status: "REQUESTED" } };
+            return original(path, init);
+        });
+        vi.mocked(streamChat).mockRejectedValue(new Error("AI 暂不可用，人工恢复任务已登记"));
+        renderVisitor();
+        await waitFor(() => expect(connectVisitorRealtime).toHaveBeenCalledTimes(1));
+        await user.type(screen.getByLabelText("输入你的问题"), "请问如何申请展位");
+        await user.click(screen.getByRole("button", { name: "发送消息" }));
+        await screen.findByText("AI 暂不可用，人工恢复任务已登记");
+        created = true;
+        vi.mocked(connectVisitorRealtime).mock.calls[0][1].onConversationChanged("system-handoff");
+        expect((await screen.findAllByText("等待客服接入")).length).toBeGreaterThan(0);
+        expect(connectVisitorRealtime).toHaveBeenCalledTimes(1);
     });
 });

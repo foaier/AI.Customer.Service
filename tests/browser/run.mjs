@@ -127,6 +127,7 @@ try {
                 Authentication__Authority: "",
                 Authentication__Issuer: "browser-tests",
                 Authentication__Audience: "browser-tests",
+                Authentication__ManagerAccountIds__0: "agent-a",
                 Authentication__SigningKey: key,
                 Realtime__VisitorTicket__SigningKey: randomBytes(48).toString("hex"),
                 Assistants__Items__0__Id: "assistant-a",
@@ -310,6 +311,22 @@ try {
         await visitor.reload();
         await visitor.getByText("接待已结束，可继续向 AI 咨询", { exact: true }).waitFor();
         checks.push("离线默认客服直接认领、SignalR 连接、序号补读及结束后的持久状态恢复");
+        const reactVisitor = await pageFor("visitor");
+        const connected = reactVisitor
+            .waitForEvent("websocket", (socket) => socket.url().includes("/hubs/visitor"))
+            .then((socket) =>
+                socket.waitForEvent("framereceived", {
+                    predicate: (frame) => String(frame.payload).includes("{}"),
+                    timeout: 10000,
+                }),
+            );
+        await reactVisitor.goto(
+            base + "/c/chat?assistantConfigId=assistant-a&conversationId=" + encodeURIComponent(id),
+        );
+        await reactVisitor.getByText("您好，人工客服为您服务。", { exact: true }).waitFor();
+        await connected;
+        await reactVisitor.close();
+        checks.push("React 访客恢复已结束接待的人工历史，并完成真实 SignalR 握手");
         const emailVisitor = await pageFor("email-visitor");
         await emailVisitor.goto(base + "/customer-service/visitor.html?assistantConfigId=assistant-a");
         await emailVisitor.getByText("服务已就绪", { exact: true }).waitFor();

@@ -1,4 +1,4 @@
-import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
+import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import { post, hubUrl } from "@/shared/api/client";
 import { createRealtimeEventIdGate } from "./eventIdGate";
 
@@ -18,13 +18,20 @@ export function connectVisitorRealtime(conversationId: string, listener: Visitor
     let revoked = false;
     let retry = 0;
     let retryTimer = 0;
+    let ticket: VisitorTicket | null = null;
+    let issuing: Promise<VisitorTicket> | null = null;
     const acceptEventId = createRealtimeEventIdGate();
     const connection = new HubConnectionBuilder()
         .withUrl(hubUrl("/hubs/visitor"), {
             accessTokenFactory: async () => {
-                const ticket = await post<VisitorTicket>("/customer-service/realtime/visitor-ticket", {
-                    conversationId,
-                });
+                if (!ticket || Date.parse(ticket.expiresAt) <= Date.now() + 5000) {
+                    issuing ??= post<VisitorTicket>("/customer-service/realtime/visitor-ticket", { conversationId });
+                    try {
+                        ticket = await issuing;
+                    } finally {
+                        issuing = null;
+                    }
+                }
                 return ticket.token;
             },
         })
@@ -34,6 +41,7 @@ export function connectVisitorRealtime(conversationId: string, listener: Visitor
 
     const connect = async () => {
         try {
+            ticket = null;
             await connection.start();
             if (disposed || revoked) {
                 await connection.stop();
@@ -56,6 +64,9 @@ export function connectVisitorRealtime(conversationId: string, listener: Visitor
         listener.onAccessRevoked?.();
         void connection.stop();
     });
+    connection.onreconnecting(() => {
+        ticket = null;
+    });
     connection.onreconnected(() => {
         if (disposed || revoked) void connection.stop();
         else listener.onConnected?.();
@@ -68,6 +79,6 @@ export function connectVisitorRealtime(conversationId: string, listener: Visitor
     return () => {
         disposed = true;
         window.clearTimeout(retryTimer);
-        if (connection.state === HubConnectionState.Connected) void connection.stop();
+        void connection.stop();
     };
 }

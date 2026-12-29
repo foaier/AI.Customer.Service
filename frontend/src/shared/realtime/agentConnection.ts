@@ -39,7 +39,7 @@ function setState(entry: AgentConnectionEntry, state: RealtimeConnectionState): 
 }
 
 async function start(entry: AgentConnectionEntry, assistantId: string): Promise<void> {
-    if (entry.running) return;
+    if (entry.running || entry.connection.state !== HubConnectionState.Disconnected) return;
     entry.running = true;
     let retry = 0;
     try {
@@ -114,19 +114,13 @@ export function subscribeAgentRealtime(assistantId: string, listener: AgentRealt
     if (!connections.has(assistantId)) connections.set(assistantId, entry);
     entry.listeners.add(listener);
     listener.onStatusChange?.(entry.state);
-    void start(entry, assistantId);
+    if (entry.connection.state === HubConnectionState.Connected) listener.onConnected?.();
+    else void start(entry, assistantId);
 
     return () => {
         entry.listeners.delete(listener);
         if (entry.listeners.size !== 0) return;
         if (connections.get(assistantId) === entry) connections.delete(assistantId);
-        if (entry.connection.state === HubConnectionState.Connected) void entry.connection.stop();
+        void entry.connection.stop();
     };
-}
-
-/**
- * 读取共享客服连接的实时状态，供需要显示连接指示器的页面使用。
- */
-export function isAgentRealtimeConnected(assistantId: string): boolean {
-    return connections.get(assistantId)?.connection.state === HubConnectionState.Connected;
 }

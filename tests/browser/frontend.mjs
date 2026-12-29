@@ -43,17 +43,19 @@ try {
         lastVisitorSeq: 1,
         readSeq: 1 - index,
     }));
-    const groups = [{
-        id: "group_support",
-        name: "综合客服组",
-        description: "处理综合咨询",
-        enabled: true,
-        matchMode: "ANY",
-        matchKeywords: ["咨询"],
-        excludedKeywords: [],
-        aiInstructions: "处理综合咨询。",
-        members: [{ accountId: "agent-a", displayName: "浏览器客服" }],
-    }];
+    const groups = [
+        {
+            id: "group_support",
+            name: "综合客服组",
+            description: "处理综合咨询",
+            enabled: true,
+            matchMode: "ANY",
+            matchKeywords: ["咨询"],
+            excludedKeywords: [],
+            aiInstructions: "处理综合咨询。",
+            members: [{ accountId: "agent-a", displayName: "浏览器客服" }],
+        },
+    ];
     let chat = {
         version: 0,
         enabled: false,
@@ -159,7 +161,13 @@ try {
                 } else if (route.request().method() === "PUT") {
                     puts++;
                     const body = route.request().postDataJSON();
-                    assert.deepEqual(Object.keys(body).sort(), ["clearGroupIds", "enabled", "groupHooks", "publicBaseUrl", "version"]);
+                    assert.deepEqual(Object.keys(body).sort(), [
+                        "clearGroupIds",
+                        "enabled",
+                        "groupHooks",
+                        "publicBaseUrl",
+                        "version",
+                    ]);
                     if (conflict) {
                         status = 409;
                         data = { message: "群通知配置版本已变化，请重新加载" };
@@ -169,10 +177,20 @@ try {
                             ...body,
                             groups: chat.groups.map((group) => {
                                 if (body.clearGroupIds.includes(group.id))
-                                    return { ...group, hookConfigured: false, maskedHook: null, hookVersion: group.hookVersion + 1 };
+                                    return {
+                                        ...group,
+                                        hookConfigured: false,
+                                        maskedHook: null,
+                                        hookVersion: group.hookVersion + 1,
+                                    };
                                 const hook = body.groupHooks[group.id];
                                 return hook
-                                    ? { ...group, hookConfigured: true, maskedHook: "••••-123", hookVersion: group.hookVersion + 1 }
+                                    ? {
+                                          ...group,
+                                          hookConfigured: true,
+                                          maskedHook: "••••-123",
+                                          hookVersion: group.hookVersion + 1,
+                                      }
                                     : group;
                             }),
                             version: chat.version + 1,
@@ -190,11 +208,7 @@ try {
                     overrides: {},
                 };
             else if (path.endsWith("/configuration")) data = { version: 1, groups, routes: [] };
-            else if (
-                path.includes("/agents/conversations/") &&
-                path.includes("/followups/") &&
-                path.endsWith("/form")
-            )
+            else if (path.includes("/agents/conversations/") && path.includes("/followups/") && path.endsWith("/form"))
                 data = {
                     version: freshFollowupClaimed ? 2 : 1,
                     contactName: "访客甲",
@@ -217,25 +231,30 @@ try {
             } else if (path.includes("/agents/conversations/") && path.includes("/followups/"))
                 data = freshFollowupReplied ? { state: "PENDING", version: 2 } : { state: "OPEN", version: 1 };
             else if (path.endsWith("/agents/followups"))
-                data = [
-                    {
-                        scope: { conversationId: "seen" },
-                        episodeId: "seen",
-                        ticketId: "已查看工单",
-                        submittedAt: new Date().toISOString(),
-                        state: "OPEN",
-                        hasUnseen: false,
-                    },
-                    {
-                        scope: { conversationId: "fresh" },
-                        episodeId: "fresh",
-                        ticketId: "新留言工单",
-                        submittedAt: new Date().toISOString(),
-                        state: freshFollowupReplied ? "REPLIED" : freshFollowupClaimed ? "CLAIMED" : "OPEN",
-                        assignedTo: freshFollowupClaimed ? "浏览器客服" : undefined,
-                        hasUnseen: !freshFollowupClaimed,
-                    },
-                ];
+                data = {
+                    followups: [
+                        {
+                            scope: { conversationId: "seen" },
+                            episodeId: "seen",
+                            ticketId: "已查看工单",
+                            submittedAt: new Date().toISOString(),
+                            state: "OPEN",
+                            hasUnseen: false,
+                        },
+                        {
+                            scope: { conversationId: "fresh" },
+                            episodeId: "fresh",
+                            ticketId: "新留言工单",
+                            submittedAt: new Date().toISOString(),
+                            state: freshFollowupReplied ? "REPLIED" : freshFollowupClaimed ? "CLAIMED" : "OPEN",
+                            assignedTo: freshFollowupClaimed ? "浏览器客服" : undefined,
+                            hasUnseen: !freshFollowupClaimed,
+                        },
+                    ],
+                    page: 1,
+                    size: 50,
+                    hasMore: false,
+                };
             else throw new Error(`未预期接口 ${path}`);
             await route.fulfill({ status, json: status === 200 ? { code: "OK", data } : data });
         },
@@ -296,10 +315,22 @@ try {
     await expect(form.getByRole("button", { name: "重新读取" })).toBeEnabled();
     await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveValue("");
     await expect(form.locator(".chat-group-notification__heading")).toContainText("综合客服组");
-    await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveAttribute("placeholder", /已配置 ••••-123/);
+    await expect(form.getByLabel("群机器人 Hook ID", { exact: true })).toHaveAttribute(
+        "placeholder",
+        /已配置 ••••-123/,
+    );
     await expect(form.getByLabel("启用消息推送", { exact: true })).not.toBeChecked();
-    assert.ok(await page.locator(".assistant-group-routing select").first().evaluate((element) => element.getBoundingClientRect().width) > 180, "接待组选择框应有充足的点击宽度");
-    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-settings.png", fullPage: true });
+    assert.ok(
+        (await page
+            .locator(".assistant-group-routing select")
+            .first()
+            .evaluate((element) => element.getBoundingClientRect().width)) > 180,
+        "接待组选择框应有充足的点击宽度",
+    );
+    await page.screenshot({
+        path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-settings.png",
+        fullPage: true,
+    });
     await expect(form.getByRole("combobox", { name: "通知通道" })).toHaveCount(0);
     await expect(form.getByLabel(/API Token/)).toHaveCount(0);
     await form.getByLabel("启用消息推送", { exact: true }).check();
@@ -371,7 +402,10 @@ try {
     const customerDetails = page.getByRole("complementary", { name: "访客资料" });
     await expect(customerDetails).toBeVisible();
     await expect(customerDetails).toContainText("访客-unread");
-    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-inbox.png", fullPage: true });
+    await page.screenshot({
+        path: "C:/Users/Admin/AppData/Local/Temp/customer-service-desktop-inbox.png",
+        fullPage: true,
+    });
     await page.goto(base + "/b/inbox?assistantConfigId=assistant-a");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".queue-item").filter({ hasText: "访客-unread" }).click();
@@ -393,7 +427,10 @@ try {
         window.scrollTo(0, 0);
         (document.activeElement instanceof HTMLElement ? document.activeElement : null)?.blur();
     });
-    await page.screenshot({ path: "C:/Users/Admin/AppData/Local/Temp/customer-service-mobile-inbox.png", fullPage: true });
+    await page.screenshot({
+        path: "C:/Users/Admin/AppData/Local/Temp/customer-service-mobile-inbox.png",
+        fullPage: true,
+    });
     await page.getByRole("button", { name: "返回接待队列" }).click();
     await expect(page.locator(".queue-panel")).toBeVisible();
     for (const width of [320, 375, 390, 768, 1024, 1440]) {

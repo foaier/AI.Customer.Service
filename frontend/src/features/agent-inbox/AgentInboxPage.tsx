@@ -22,6 +22,7 @@ import {
     UsersRound,
 } from "lucide-react";
 import { ApiError, post, request } from "@/shared/api/client";
+import { readHumanTimeline } from "@/shared/api/humanTimeline";
 import { subscribeAgentRealtime } from "@/shared/realtime/agentConnection";
 import type { Assistant, Episode, HumanMessage, InboxSummary } from "@/shared/types/customer-service";
 import { useEpisodePreviews } from "@/features/agent-inbox/useEpisodePreviews";
@@ -171,8 +172,8 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
             if (!activeStatuses.includes(episode.status)) return;
             try {
                 const [timeline, history] = await Promise.all([
-                    request<{ messages: HumanMessage[] }>(
-                        `/customer-service/agents/conversations/${encodeURIComponent(episode.scope.conversationId)}/messages?afterSeq=0&limit=100`,
+                    readHumanTimeline(
+                        `/customer-service/agents/conversations/${encodeURIComponent(episode.scope.conversationId)}/messages`,
                     ),
                     request<{ id: string; role: string; content: string }[]>(
                         `/customer-service/agents/conversations/${encodeURIComponent(episode.scope.conversationId)}/history`,
@@ -186,7 +187,7 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                         content: item.content,
                     })),
                 );
-                receiveTimeline(timeline.messages || []);
+                receiveTimeline(timeline);
             } catch (reason) {
                 if (generation === selectionGeneration.current)
                     setError(reason instanceof Error ? reason.message : "会话读取失败");
@@ -211,7 +212,9 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
 
     useEffect(() => {
         const desktop = window.matchMedia("(min-width: 1440px)");
-        const closeDetails = () => { if (desktop.matches) setShowDetails(false); };
+        const closeDetails = () => {
+            if (desktop.matches) setShowDetails(false);
+        };
         desktop.addEventListener("change", closeDetails);
         return () => desktop.removeEventListener("change", closeDetails);
     }, []);
@@ -230,11 +233,12 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
         const current = selectedRef.current;
         if (!current || !activeStatuses.includes(current.status)) return;
         const generation = selectionGeneration.current;
-        const timeline = await request<{ messages: HumanMessage[] }>(
-            `/customer-service/agents/conversations/${encodeURIComponent(current.scope.conversationId)}/messages?afterSeq=${lastSeq.current}&limit=100`,
+        const timeline = await readHumanTimeline(
+            `/customer-service/agents/conversations/${encodeURIComponent(current.scope.conversationId)}/messages`,
+            lastSeq.current,
         );
         if (generation === selectionGeneration.current && selectedRef.current?.episodeId === current.episodeId)
-            receiveTimeline(timeline.messages || []);
+            receiveTimeline(timeline);
     }, [receiveTimeline]);
 
     const refreshRealtimeData = useCallback(() => {
@@ -527,9 +531,7 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                     </span>
                     <div>
                         <span>待接单</span>
-                        <strong>
-                            {inboxSummary?.pendingReceptionCount ?? requested}
-                        </strong>
+                        <strong>{inboxSummary?.pendingReceptionCount ?? requested}</strong>
                     </div>
                 </div>
                 <div className="metric-item">
@@ -798,7 +800,9 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                             <ShieldCheck size={14} />{" "}
                                             {selected.triggerSource === "VISITOR_DIRECT_REQUEST"
                                                 ? "访客主动申请"
-                                                : selected.triggerSource ? "人工建议确认" : "人工接待"}
+                                                : selected.triggerSource
+                                                  ? "人工建议确认"
+                                                  : "人工接待"}
                                         </span>
                                         {selected.autoCloseAt && selected.status === "ACTIVE" && (
                                             <span>
@@ -838,8 +842,14 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                                               ? "我"
                                                               : "访客"}
                                                         {message.createdAt && (
-                                                            <time dateTime={message.createdAt} title={formatDate(message.createdAt)}>
-                                                                {new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                                                            <time
+                                                                dateTime={message.createdAt}
+                                                                title={formatDate(message.createdAt)}
+                                                            >
+                                                                {new Date(message.createdAt).toLocaleTimeString(
+                                                                    "zh-CN",
+                                                                    { hour: "2-digit", minute: "2-digit" },
+                                                                )}
                                                             </time>
                                                         )}
                                                     </span>
@@ -891,8 +901,17 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                                             </div>
                                             <div className="agent-composer-actions">
                                                 <span className="composer-hint">Enter 发送 · Shift + Enter 换行</span>
-                                                <button className="button button--primary" type="submit" disabled={conversationLoading || !input.trim() || busy} aria-label="发送回复">
-                                                    {busy ? <LoaderCircle className="spin" size={15} /> : <Send size={15} />}
+                                                <button
+                                                    className="button button--primary"
+                                                    type="submit"
+                                                    disabled={conversationLoading || !input.trim() || busy}
+                                                    aria-label="发送回复"
+                                                >
+                                                    {busy ? (
+                                                        <LoaderCircle className="spin" size={15} />
+                                                    ) : (
+                                                        <Send size={15} />
+                                                    )}
                                                     发送
                                                 </button>
                                             </div>
@@ -916,34 +935,81 @@ export default function AgentInbox({ assistant }: { assistant: Assistant }) {
                 </section>
                 {selected && (
                     <>
-                        {showDetails && <button className="details-backdrop" type="button" aria-label="关闭访客资料" onClick={() => setShowDetails(false)} />}
-                        <aside ref={detailsRef} id="customer-details" className={`customer-details ${showDetails ? "is-open" : ""}`} role={showDetails ? "dialog" : undefined} aria-modal={showDetails || undefined} aria-label="访客资料">
+                        {showDetails && (
+                            <button
+                                className="details-backdrop"
+                                type="button"
+                                aria-label="关闭访客资料"
+                                onClick={() => setShowDetails(false)}
+                            />
+                        )}
+                        <aside
+                            ref={detailsRef}
+                            id="customer-details"
+                            className={`customer-details ${showDetails ? "is-open" : ""}`}
+                            role={showDetails ? "dialog" : undefined}
+                            aria-modal={showDetails || undefined}
+                            aria-label="访客资料"
+                        >
                             <div className="customer-details-heading">
                                 <h2>访客资料</h2>
-                                <button className="icon-button details-close" type="button" aria-label="收起访客资料" onClick={() => setShowDetails(false)}><X size={18} /></button>
+                                <button
+                                    className="icon-button details-close"
+                                    type="button"
+                                    aria-label="收起访客资料"
+                                    onClick={() => setShowDetails(false)}
+                                >
+                                    <X size={18} />
+                                </button>
                             </div>
                             <div className="customer-details-body">
                                 <div className="customer-profile">
-                                    <span className="customer-avatar"><UserRound size={25} strokeWidth={1.6} /></span>
+                                    <span className="customer-avatar">
+                                        <UserRound size={25} strokeWidth={1.6} />
+                                    </span>
                                     <strong>{selected.contactName || selected.principalId || "访客"}</strong>
                                     <span>在线咨询访客</span>
                                 </div>
                                 <section className="customer-detail-section">
                                     <h3>联系信息</h3>
                                     <dl>
-                                        <dt>称呼</dt><dd>{selected.contactName || "未提供"}</dd>
-                                        <dt>邮箱</dt><dd>{selected.contactEmail ? <a href={`mailto:${selected.contactEmail}`}>{selected.contactEmail}</a> : "未提供"}</dd>
-                                        <dt>访客标识</dt><dd>{selected.principalId || "未提供"}</dd>
+                                        <dt>称呼</dt>
+                                        <dd>{selected.contactName || "未提供"}</dd>
+                                        <dt>邮箱</dt>
+                                        <dd>
+                                            {selected.contactEmail ? (
+                                                <a href={`mailto:${selected.contactEmail}`}>{selected.contactEmail}</a>
+                                            ) : (
+                                                "未提供"
+                                            )}
+                                        </dd>
+                                        <dt>访客标识</dt>
+                                        <dd>{selected.principalId || "未提供"}</dd>
                                     </dl>
                                 </section>
                                 <section className="customer-detail-section">
                                     <h3>本次接待</h3>
                                     <dl>
-                                        <dt>状态</dt><dd><span className={`status-label status-label--${selected.status.toLowerCase()}`}>{statusName(selected.status)}</span></dd>
-                                        <dt>接待客服</dt><dd>{selected.agentDisplayName || selected.agentId || "未分配"}</dd>
-                                        <dt>申请时间</dt><dd>{formatDate(selected.requestedAt)}</dd>
-                                        <dt>所属助手</dt><dd>{assistant.name}</dd>
-                                        {selected.groupId && <><dt>接待组</dt><dd>{selected.groupId}</dd></>}
+                                        <dt>状态</dt>
+                                        <dd>
+                                            <span
+                                                className={`status-label status-label--${selected.status.toLowerCase()}`}
+                                            >
+                                                {statusName(selected.status)}
+                                            </span>
+                                        </dd>
+                                        <dt>接待客服</dt>
+                                        <dd>{selected.agentDisplayName || selected.agentId || "未分配"}</dd>
+                                        <dt>申请时间</dt>
+                                        <dd>{formatDate(selected.requestedAt)}</dd>
+                                        <dt>所属助手</dt>
+                                        <dd>{assistant.name}</dd>
+                                        {selected.groupId && (
+                                            <>
+                                                <dt>接待组</dt>
+                                                <dd>{selected.groupId}</dd>
+                                            </>
+                                        )}
                                     </dl>
                                 </section>
                                 <details className="customer-detail-section conversation-identifiers">

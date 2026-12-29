@@ -29,7 +29,7 @@ export function AppRoutes({ assistant }: AppRoutesProps) {
         >
             <Routes>
                 <Route path="/" element={<Navigate to="/c/chat" replace />} />
-                <Route path="/c/chat" element={<VisitorPage assistant={assistant} />} />
+                <Route path="/c/chat" element={<VisitorPage key={assistantId} assistant={assistant} />} />
                 <Route path="/b/inbox" element={<AgentInboxPage key={assistantId} assistant={assistant} />} />
                 <Route path="/b/followups" element={<FollowupsPage key={assistantId} assistant={assistant} />} />
                 <Route path="/b/history" element={<ReceptionHistoryPage key={assistantId} assistant={assistant} />} />

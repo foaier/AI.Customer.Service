@@ -15,6 +15,7 @@ import {
     X,
 } from "lucide-react";
 import { post, request, streamChat } from "@/shared/api/client";
+import { readHumanTimeline } from "@/shared/api/humanTimeline";
 import { connectVisitorRealtime } from "@/shared/realtime/visitorConnection";
 import type { Assistant, Episode, HumanMessage, Proposal, Waiting } from "@/shared/types/customer-service";
 
@@ -63,7 +64,6 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     const [conversationId, setConversationId] = useState("");
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [episode, setEpisode] = useState<Episode | null>(null);
-    const episodeStatus = episode?.status;
     const [waiting, setWaiting] = useState<Waiting | null>(null);
     const [followup, setFollowup] = useState<FollowupForm | null>(null);
     const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -86,6 +86,8 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     const listRef = useRef<HTMLDivElement>(null);
     const followLatest = useRef(true);
     const sequence = useRef(0);
+    const currentConversation = useRef("");
+    const snapshotGeneration = useRef(0);
     const messageNonce = useRef(0);
     const initializedAssistant = useRef("");
     const surveyReceiptSent = useRef("");
@@ -93,7 +95,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
 
     const addHumanMessages = useCallback((items: HumanMessage[]) => {
         if (!items.length) return;
-        sequence.current = Math.max(sequence.current, ...items.map((item) => item.seq));
+        sequence.current = items.reduce((max, item) => Math.max(max, item.seq), sequence.current);
         setMessages((current) => {
             const known = new Set(current.map((item) => item.id));
             return current.concat(
@@ -110,10 +112,12 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
 
     const loadEpisode = useCallback(
         async (id: string, afterSeq = 0) => {
+            const generation = ++snapshotGeneration.current;
             const latest = await request<{ episode: Episode | null }>(
                 `/customer-service/conversations/${encodeURIComponent(id)}/handoffs/latest`,
             );
             const current = latest.episode;
+            if (currentConversation.current !== id || generation !== snapshotGeneration.current) return;
             setEpisode(current);
             const [pending, waitState, followupState, surveyState] = await Promise.all([
                 request<{ proposals: Proposal[] }>(
@@ -125,6 +129,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                 request<FollowupSnapshot>(`/customer-service/conversations/${encodeURIComponent(id)}/followup-form`),
                 request<{ survey: Survey | null }>(`/customer-service/conversations/${encodeURIComponent(id)}/survey`),
             ]);
+            if (currentConversation.current !== id || generation !== snapshotGeneration.current) return;
             setProposals(pending.proposals || []);
             setWaiting(waitState);
             const submittedForm = followupState.form || followupState;
@@ -149,11 +154,13 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                 }
             }
             setSurvey(surveyState.survey);
-            if (current && openStatuses.includes(current.status)) {
-                const timeline = await request<{ messages: HumanMessage[] }>(
-                    `/customer-service/conversations/${encodeURIComponent(id)}/messages?afterSeq=${afterSeq}&limit=100`,
+            if (current) {
+                const messages = await readHumanTimeline(
+                    `/customer-service/conversations/${encodeURIComponent(id)}/messages`,
+                    afterSeq,
                 );
-                addHumanMessages(timeline.messages || []);
+                if (currentConversation.current === id && generation === snapshotGeneration.current)
+                    addHumanMessages(messages);
             }
         },
         [addHumanMessages, assistantId],
@@ -173,6 +180,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                 id = result.sessionId;
             }
             sessionStorage.setItem(`cs.conversation.${assistantId}`, id);
+            currentConversation.current = id;
             setConversationId(id);
             const history = await request<{ messages: { id: string; role: string; content: string }[] }>(
                 `/agent/history_detail?sessionId=${encodeURIComponent(id)}&assistantConfigId=${encodeURIComponent(assistantId)}`,
@@ -222,7 +230,7 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
     }, [conversationId, pageVisible, survey]);
 
     useEffect(() => {
-        if (!conversationId || !episodeStatus || !openStatuses.includes(episodeStatus)) return;
+        if (!conversationId || loading) return;
         let refreshTimer = 0;
         const refresh = () => {
             window.clearTimeout(refreshTimer);
@@ -239,9 +247,10 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
             window.clearTimeout(refreshTimer);
             disconnect();
         };
-    }, [conversationId, episodeStatus, loadEpisode]);
+    }, [conversationId, loading, loadEpisode]);
 
     const resetSession = async () => {
+        currentConversation.current = "";
         setMessages([]);
         setEpisode(null);
         setWaiting(null);
@@ -292,7 +301,6 @@ export default function Visitor({ assistant }: { assistant: Assistant }) {
                         content: text,
                     },
                 );
-                sequence.current = Math.max(sequence.current, saved.seq);
                 setMessages((current) => {
                     const received = current.some((message) => message.id === saved.messageId);
                     return current.flatMap((message) => {
