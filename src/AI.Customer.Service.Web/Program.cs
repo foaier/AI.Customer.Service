@@ -23,7 +23,12 @@ using StackExchange.Redis;
 using Quartz;
 using AuthenticationOptions = AI.Customer.Service.Web.Security.AuthenticationOptions;
 
-var builder = WebApplication.CreateBuilder(args);
+// 从构建输出读取同源页面，使本机运行和发布包使用同一套前端资源。
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    WebRootPath = Path.Combine(AppContext.BaseDirectory, "wwwroot")
+});
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: false).AddEnvironmentVariables();
 var authentication = builder.Configuration.GetSection("Authentication").Get<AuthenticationOptions>() ?? new();
 var realtimeRedis = builder.Configuration.GetSection("Realtime:Redis").Get<RealtimeRedisOptions>() ?? new();

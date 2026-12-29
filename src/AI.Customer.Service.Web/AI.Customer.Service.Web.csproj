@@ -1,8 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <AssemblyName>AI.Customer.Service</AssemblyName>
+    <FrontendRoot>$(MSBuildProjectDirectory)/../../frontend/</FrontendRoot>
+    <BuildFrontend Condition="'$(BuildFrontend)' == ''">true</BuildFrontend>
   </PropertyGroup>
+  <ItemGroup Condition="'$(BuildFrontend)' == 'true'">
+    <FrontendSource Include="$(FrontendRoot)src/**/*;$(FrontendRoot)public/**/*;$(FrontendRoot)*.json;$(FrontendRoot)*.ts;$(FrontendRoot)index.html;$(FrontendRoot).env*" />
+  </ItemGroup>
+  <Target Name="RestoreFrontend" Condition="'$(BuildFrontend)' == 'true'"
+          Inputs="$(FrontendRoot)package.json;$(FrontendRoot)package-lock.json"
+          Outputs="$(FrontendRoot)node_modules/.package-lock.json">
+    <Exec WorkingDirectory="$(FrontendRoot)" Command="npm ci" />
+  </Target>
+  <Target Name="BuildFrontendAssets" Condition="'$(BuildFrontend)' == 'true'"
+          DependsOnTargets="RestoreFrontend" Inputs="@(FrontendSource)"
+          Outputs="$(FrontendRoot)dist/index.html">
+    <Exec WorkingDirectory="$(FrontendRoot)" Command="npm run build" />
+  </Target>
+  <Target Name="IncludeFrontendAssets" BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="BuildFrontendAssets" Condition="'$(BuildFrontend)' == 'true'">
+    <ItemGroup>
+      <FrontendAsset Include="$(FrontendRoot)dist/**/*" />
+      <None Include="@(FrontendAsset)" Link="wwwroot/%(FrontendAsset.RecursiveDir)%(FrontendAsset.Filename)%(FrontendAsset.Extension)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
+    <Content Update="wwwroot/**/*" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../AI.Customer.Service.Common/AI.Customer.Service.Common.csproj" />
     <ProjectReference Include="../AI.Customer.Service.Api/AI.Customer.Service.Api.csproj" />
     <ProjectReference Include="../AI.Customer.Service.Domain/AI.Customer.Service.Domain.csproj" />

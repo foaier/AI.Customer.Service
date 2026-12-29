@@ -13,6 +13,8 @@ npm run dev
 
 默认地址为 `http://localhost:5173`。`.env.example` 中的 `VITE_BACKEND_URL` 指向本地 API，默认 `http://localhost:5180`。Vite 将 `/api`、`/auth` 和 `/hubs` 转发到 API。
 
+不需要热更新时，可以从仓库根目录直接执行 `dotnet run --project src/AI.Customer.Service.Web`。该命令会安装缺失的前端依赖并按源码变更重新构建，API 与前端页面统一使用 `http://localhost:5180`；`dotnet publish` 也会包含前端产物。
+
 ## 工程结构
 
 ```text

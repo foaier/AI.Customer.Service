@@ -8,7 +8,7 @@ AI 对话、流式输出、语义分类和受限工具执行均通过 Microsoft 
 
 ## 本机运行
 
-需要稳定版 .NET SDK **10.0.302**（允许同补丁系列更新）。Node.js 用于构建前端和执行开发验证工具。
+需要稳定版 .NET SDK **10.0.302**（允许同补丁系列更新），以及 Node.js **20.19+ 或 22.12+**。首次构建会自动执行 `npm ci` 安装前端依赖，再构建 React 页面；前端源码变化后会重新构建。
 
 ```powershell
 cd AI.Customer.Service
@@ -16,7 +16,7 @@ dotnet restore AI.Customer.Service.sln
 dotnet run --project src/AI.Customer.Service.Web
 ```
 
-默认地址：<http://localhost:5180>。也可执行 `./scripts/start.ps1 -Port 5180`。
+默认地址：<http://localhost:5180>，同一地址提供 API 和 React 页面，包括 `/b/settings`。也可执行 `./scripts/start.ps1 -Port 5180`。需要前端热更新时，按[前端说明](frontend/README.md)启动 Vite。
 
 默认用独立 SQLite 数据库，文件在 `src/AI.Customer.Service.Web/data/runtime/customer-service.db`，仅对空库初始化。`/health` 为进程存活检查，不代表外部依赖已配置或可用。开发模式 OpenAPI：`/openapi/v1.json`。
 
@@ -69,6 +69,8 @@ npm --prefix frontend ci
 npm --prefix frontend run build
 npm --prefix frontend exec playwright install chromium
 npm --prefix frontend run test:browser
+# 仅检查调试入口和 React 设置页的真实跳转
+npm --prefix frontend run test:browser -- --navigation-only
 # Windows 已安装 Edge 时也可用：$env:PLAYWRIGHT_CHANNEL='msedge'
 ```
 
@@ -76,7 +78,7 @@ npm --prefix frontend run test:browser
 
 ## 发布
 
-主入口程序集为 `AI.Customer.Service.dll`，发布目录包含静态页面。发布后设置实际外部服务及独立连接串：
+主入口程序集为 `AI.Customer.Service.dll`，`dotnet publish` 自动构建并包含 React 静态资源。Docker 的独立 Node 构建阶段提供同样的资源，因此其 .NET 发布阶段使用 `-p:BuildFrontend=false` 跳过重复构建。发布后设置实际外部服务及独立连接串：
 
 ```powershell
 cd artifacts/publish
