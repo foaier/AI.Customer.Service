@@ -64,7 +64,7 @@
         const assistantId = element("assistant").value.trim();
         if (assistantId) query.set("assistantConfigId", assistantId);
         document.querySelectorAll("[data-entry]").forEach((link) => {
-            const target = new URL(link.dataset.entry, location.origin);
+            const target = new URL(link.dataset.entry, location.href);
             target.search = query.toString();
             link.href = target.href;
         });

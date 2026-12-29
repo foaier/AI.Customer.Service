@@ -172,21 +172,29 @@ try {
         return json.data ?? json.returnObj;
     }
     const config = await api("/api/customer-service/configuration");
-    const groups = [{
-        id: "group_browser_support",
-        name: "浏览器测试客服组",
-        description: "处理浏览器测试咨询",
-        enabled: true,
-        matchMode: "ANY",
-        matchKeywords: ["账单"],
-        excludedKeywords: [],
-        aiInstructions: "处理浏览器测试咨询。",
-        members: [{ accountId: "agent-a", displayName: "不可信页面名称" }],
-    }];
+    const groups = [
+        {
+            id: "group_browser_support",
+            name: "浏览器测试客服组",
+            description: "处理浏览器测试咨询",
+            enabled: true,
+            matchMode: "ANY",
+            matchKeywords: ["账单"],
+            excludedKeywords: [],
+            aiInstructions: "处理浏览器测试咨询。",
+            members: [{ accountId: "agent-a", displayName: "不可信页面名称" }],
+        },
+    ];
     await api("/api/customer-service/configuration", "PUT", {
         version: config.version,
         groups,
-        routes: [{ assistantConfigId: "assistant-a", groupIds: groups.map((group) => group.id), defaultGroupId: groups[0].id }],
+        routes: [
+            {
+                assistantConfigId: "assistant-a",
+                groupIds: groups.map((group) => group.id),
+                defaultGroupId: groups[0].id,
+            },
+        ],
     });
     await api("/api/customer-service/configuration/chat-notifications", "PUT", {
         version: 0,
@@ -231,129 +239,162 @@ try {
         );
         return page;
     }
-    const visitor = await pageFor("visitor");
-    await visitor.goto(base + "/customer-service/visitor.html?assistantConfigId=assistant-a");
-    await visitor.getByText("服务已就绪", { exact: true }).waitFor();
-    await visitor.locator("#user-input").fill("请问如何办理参展证？");
-    await visitor.locator("#send-message").click();
-    await visitor
-        .locator("#chat-messages")
-        .getByText("请携带有效证件前往服务台办理。还有其他问题需要帮助吗？", { exact: true })
-        .waitFor();
-    checks.push("访客登录、可信助手配置及真实 SSE 文本渲染");
-    await visitor.locator("#followup-email").fill("visitor@example.com");
-    const handoffResponse = visitor.waitForResponse((response) => response.url().includes("/handoffs") && response.request().method() === "POST");
-    await visitor.locator("#request-handoff").click();
-    const response = await handoffResponse;
-    const body = await response.text();
-    try {
-        await visitor.getByText("正在等待客服接单", { exact: true }).waitFor({ timeout: 10_000 });
-    } catch (error) {
-        console.error("Handoff response", response.status(), body);
-        console.error("Handoff page state", await visitor.locator("#handoff-result").textContent(), await visitor.locator("#waiting-status").textContent());
-        throw error;
+    const navigation = await pageFor("agent-a");
+    await navigation.goto(base + "/customer-service/debug.html?assistantConfigId=assistant-a");
+    for (const entry of ["visitor.html", "agent.html"]) {
+        const href = await navigation.locator(`[data-entry="${entry}"]`).getAttribute("href");
+        const target = new URL(href, base);
+        assert.equal(target.pathname, `/customer-service/${entry}`);
+        assert.equal(target.searchParams.get("assistantConfigId"), "assistant-a");
+        assert.equal((await fetch(target)).status, 200);
     }
-    const id = await visitor.locator("#conversation-id").textContent();
-    const agent = await pageFor("agent-a");
-    await agent.goto(base + "/customer-service/agent.html?assistantConfigId=assistant-a");
-    await agent.locator("#agent-queue-list button").first().click();
-    await agent.locator("#agent-claim").click();
-    await agent.locator("#agent-input").fill("您好，人工客服为您服务。");
-    await agent.locator("#agent-send").click();
-    await visitor.reload();
-    await visitor.getByText("您好，人工客服为您服务。", { exact: true }).waitFor();
-    await visitor.locator("#user-input").fill("请帮我核实办证时间。");
-    await visitor.locator("#send-message").click();
-    await agent.locator("#agent-queue").click();
-    await agent.locator("#agent-queue-list button").first().click();
-    await agent.getByText("请帮我核实办证时间。", { exact: true }).waitFor();
-    await agent.locator("#agent-queue").click();
-    await agent.locator("#agent-queue-list button").first().click();
-    await Promise.all([
-        agent.waitForResponse((response) => response.url().includes("/resolve") && response.request().method() === "POST"),
-        agent.locator("#agent-resolve").click(),
-    ]);
-    await visitor.reload();
-    await visitor.getByText("接待已结束，可继续向 AI 咨询", { exact: true }).waitFor();
-    checks.push("离线默认客服直接认领、SignalR 连接、序号补读及结束后的持久状态恢复");
-    const emailVisitor = await pageFor("email-visitor");
-    await emailVisitor.goto(base + "/customer-service/visitor.html?assistantConfigId=assistant-a");
-    await emailVisitor.getByText("服务已就绪", { exact: true }).waitFor();
-    await emailVisitor.locator("#followup-email").fill("visitor@example.com");
-    await emailVisitor.locator("#request-handoff").click();
-    await emailVisitor.locator("#followup-email").fill("visitor@example.com");
-    await emailVisitor.locator("#email-followup").click();
-    await emailVisitor.getByText(/已创建跟进工单。/).waitFor();
-    await agent.locator("#agent-followups").click();
-    await agent.locator("#agent-followup-list button").first().waitFor();
-    checks.push("首条咨询前直接申请、邮件跟进工单创建并显示在客服队列");
-    await visitor.screenshot({ path: path.join(artifacts, "visitor.png"), fullPage: true });
-    await agent.screenshot({ path: path.join(artifacts, "agent.png"), fullPage: true });
-    const legacyRoutingResponse = await fetch(base + "/customer-service/routing.html?assistantConfigId=assistant-a");
-    assert.equal(legacyRoutingResponse.status, 200);
-    const legacyRoutingPage = await legacyRoutingResponse.text();
-    assert.ok(legacyRoutingPage.includes('new URL("/b/settings", location.origin)'));
-    assert.ok(legacyRoutingPage.includes("target.search = location.search"));
-    assert.ok(!legacyRoutingPage.includes("四类"));
-    checks.push("旧静态路由地址跳转到动态设置页并保留助手参数");
+    await navigation.goto(base + "/customer-service/routing.html?assistantConfigId=assistant-a");
+    await navigation.getByRole("heading", { name: "分组与营业时间", exact: true }).waitFor();
+    assert.equal(new URL(navigation.url()).pathname, "/b/settings");
+    assert.equal(new URL(navigation.url()).searchParams.get("assistantConfigId"), "assistant-a");
+    await navigation.getByLabel("群机器人 Hook ID", { exact: true }).waitFor();
+    await navigation.close();
+    checks.push("调试入口正确定位静态业务页，旧设置地址实际进入 React 页面并保留助手参数");
 
-    const dashboard = await pageFor("agent-a");
-    await dashboard.goto(base + "/quartz");
-    await dashboard.locator('#tabs [data-panel="jobs"]').click();
-    await dashboard.locator("#jobs-table tr").first().waitFor();
-    assert.equal(await dashboard.locator("html").getAttribute("lang"), "zh-CN");
-    assert.equal(await dashboard.locator("h1").textContent(), "调度任务管理");
-    await dashboard.locator("#job-state-filter").selectOption("UNSCHEDULED");
-    await dashboard.waitForFunction(() => document.querySelectorAll("#jobs-table tr").length === 0 && document.querySelector("#jobs-empty").classList.contains("visible"));
-    await dashboard.locator("#job-state-filter").selectOption("ACTIVE");
-    await dashboard.locator("#jobs-table tr").first().waitFor();
-    await dashboard.locator("#language-select").selectOption("en");
-    assert.equal(await dashboard.locator("h1").textContent(), "Scheduled jobs");
-    assert.equal(await dashboard.evaluate(() => localStorage.getItem("quartz-dashboard-language")), "en");
-    await dashboard.locator("#language-select").selectOption("zh-CN");
-    await dashboard.locator("#job-state-filter").selectOption("");
-    const dashboardScript = await dashboard.evaluate(() => fetch("/quartz/dashboard.js").then((response) => response.text()));
-    assert.ok(dashboardScript.includes('dialog.close("cancel")'));
-    await dashboard.locator("#create-job-button").click();
-    await dashboard.locator("#editor-dialog").locator(".dialog-actions button[value=cancel]").click();
-    await dashboard.waitForFunction(() => !document.querySelector("#editor-dialog").open);
-    await dashboard.locator("#create-job-button").click();
-    await dashboard.locator("#typeId").selectOption("reliable-task-dispatch");
-    await dashboard.locator("#name").fill("browser-scan");
-    await dashboard.locator("#group").fill("manual");
-    await dashboard.locator("#dialog-save").click();
-    await dashboard.getByText("browser-scan", { exact: true }).waitFor();
-    await dashboard.locator('#tabs [data-panel="triggers"]').click();
-    await dashboard.locator("#create-trigger-button").click();
-    await dashboard.locator("#jobKey").selectOption("manual/browser-scan");
-    await dashboard.locator("#name").fill("browser-interval");
-    await dashboard.locator("#group").fill("manual");
-    await dashboard.locator("#repeatIntervalSeconds").fill("60");
-    await dashboard.locator("#repeatCount").fill("3");
-    await dashboard.locator("#dialog-save").click();
-    await dashboard.getByText("browser-interval", { exact: true }).waitFor();
-    await dashboard.locator("#trigger-state-filter").selectOption("Paused");
-    await dashboard.waitForFunction(() => document.querySelectorAll("#triggers-table tr").length === 0 && document.querySelector("#triggers-empty").classList.contains("visible"));
-    await dashboard.locator("#trigger-state-filter").selectOption("Normal");
-    await dashboard.locator("#triggers-table tr").filter({ hasText: "browser-interval" }).waitFor();
-    await dashboard.locator("#triggers-table tr").filter({ hasText: "browser-interval" }).getByRole("button", { name: "编辑" }).click();
-    assert.equal(await dashboard.locator("#repeatIntervalSeconds").inputValue(), "60");
-    assert.equal(await dashboard.locator("#repeatCount").inputValue(), "3");
-    await dashboard.locator("#dialog-save").click();
-    await dashboard.locator('#tabs [data-panel="calendars"]').click();
-    await dashboard.locator("#create-calendar-button").click();
-    await dashboard.locator("#name").fill("browser-holidays");
-    await dashboard.locator("#timeZoneId").fill("Asia/Shanghai");
-    await dashboard.locator("#excludedDates").fill("2027-01-01");
-    await dashboard.locator("#dialog-save").click();
-    await dashboard.getByText("browser-holidays", { exact: true }).waitFor();
-    await dashboard.setViewportSize({ width: 390, height: 844 });
-    await dashboard.locator('#tabs [data-panel="calendars"]').waitFor();
-    assert.ok(await dashboard.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    await dashboard.close();
-    checks.push("内嵌 Quartz Dashboard 中英文切换、取消后重复编辑、Job/Trigger/Calendar 管理与计划回填");
+    if (!process.argv.includes("--navigation-only")) {
+        const visitor = await pageFor("visitor");
+        await visitor.goto(base + "/customer-service/visitor.html?assistantConfigId=assistant-a");
+        await visitor.getByText("服务已就绪", { exact: true }).waitFor();
+        await visitor.locator("#user-input").fill("请问如何办理参展证？");
+        await visitor.locator("#send-message").click();
+        await visitor
+            .locator("#chat-messages")
+            .getByText("请携带有效证件前往服务台办理。还有其他问题需要帮助吗？", { exact: true })
+            .waitFor();
+        checks.push("访客登录、可信助手配置及真实 SSE 文本渲染");
+        await visitor.locator("#followup-email").fill("visitor@example.com");
+        const handoffResponse = visitor.waitForResponse(
+            (response) => response.url().includes("/handoffs") && response.request().method() === "POST",
+        );
+        await visitor.locator("#request-handoff").click();
+        const response = await handoffResponse;
+        const body = await response.text();
+        try {
+            await visitor.getByText("正在等待客服接单", { exact: true }).waitFor({ timeout: 10_000 });
+        } catch (error) {
+            console.error("Handoff response", response.status(), body);
+            console.error(
+                "Handoff page state",
+                await visitor.locator("#handoff-result").textContent(),
+                await visitor.locator("#waiting-status").textContent(),
+            );
+            throw error;
+        }
+        const id = await visitor.locator("#conversation-id").textContent();
+        const agent = await pageFor("agent-a");
+        await agent.goto(base + "/customer-service/agent.html?assistantConfigId=assistant-a");
+        await agent.locator("#agent-queue-list button").first().click();
+        await agent.locator("#agent-claim").click();
+        await agent.locator("#agent-input").fill("您好，人工客服为您服务。");
+        await agent.locator("#agent-send").click();
+        await visitor.reload();
+        await visitor.getByText("您好，人工客服为您服务。", { exact: true }).waitFor();
+        await visitor.locator("#user-input").fill("请帮我核实办证时间。");
+        await visitor.locator("#send-message").click();
+        await agent.locator("#agent-queue").click();
+        await agent.locator("#agent-queue-list button").first().click();
+        await agent.getByText("请帮我核实办证时间。", { exact: true }).waitFor();
+        await agent.locator("#agent-queue").click();
+        await agent.locator("#agent-queue-list button").first().click();
+        await Promise.all([
+            agent.waitForResponse(
+                (response) => response.url().includes("/resolve") && response.request().method() === "POST",
+            ),
+            agent.locator("#agent-resolve").click(),
+        ]);
+        await visitor.reload();
+        await visitor.getByText("接待已结束，可继续向 AI 咨询", { exact: true }).waitFor();
+        checks.push("离线默认客服直接认领、SignalR 连接、序号补读及结束后的持久状态恢复");
+        const emailVisitor = await pageFor("email-visitor");
+        await emailVisitor.goto(base + "/customer-service/visitor.html?assistantConfigId=assistant-a");
+        await emailVisitor.getByText("服务已就绪", { exact: true }).waitFor();
+        await emailVisitor.locator("#followup-email").fill("visitor@example.com");
+        await emailVisitor.locator("#request-handoff").click();
+        await emailVisitor.locator("#followup-email").fill("visitor@example.com");
+        await emailVisitor.locator("#email-followup").click();
+        await emailVisitor.getByText(/已创建跟进工单。/).waitFor();
+        await agent.locator("#agent-followups").click();
+        await agent.locator("#agent-followup-list button").first().waitFor();
+        checks.push("首条咨询前直接申请、邮件跟进工单创建并显示在客服队列");
+        await visitor.screenshot({ path: path.join(artifacts, "visitor.png"), fullPage: true });
+        await agent.screenshot({ path: path.join(artifacts, "agent.png"), fullPage: true });
+        const dashboard = await pageFor("agent-a");
+        await dashboard.goto(base + "/quartz");
+        await dashboard.locator('#tabs [data-panel="jobs"]').click();
+        await dashboard.locator("#jobs-table tr").first().waitFor();
+        assert.equal(await dashboard.locator("html").getAttribute("lang"), "zh-CN");
+        assert.equal(await dashboard.locator("h1").textContent(), "调度任务管理");
+        await dashboard.locator("#job-state-filter").selectOption("UNSCHEDULED");
+        await dashboard.waitForFunction(
+            () =>
+                document.querySelectorAll("#jobs-table tr").length === 0 &&
+                document.querySelector("#jobs-empty").classList.contains("visible"),
+        );
+        await dashboard.locator("#job-state-filter").selectOption("ACTIVE");
+        await dashboard.locator("#jobs-table tr").first().waitFor();
+        await dashboard.locator("#language-select").selectOption("en");
+        assert.equal(await dashboard.locator("h1").textContent(), "Scheduled jobs");
+        assert.equal(await dashboard.evaluate(() => localStorage.getItem("quartz-dashboard-language")), "en");
+        await dashboard.locator("#language-select").selectOption("zh-CN");
+        await dashboard.locator("#job-state-filter").selectOption("");
+        const dashboardScript = await dashboard.evaluate(() =>
+            fetch("/quartz/dashboard.js").then((response) => response.text()),
+        );
+        assert.ok(dashboardScript.includes('dialog.close("cancel")'));
+        await dashboard.locator("#create-job-button").click();
+        await dashboard.locator("#editor-dialog").locator(".dialog-actions button[value=cancel]").click();
+        await dashboard.waitForFunction(() => !document.querySelector("#editor-dialog").open);
+        await dashboard.locator("#create-job-button").click();
+        await dashboard.locator("#typeId").selectOption("reliable-task-dispatch");
+        await dashboard.locator("#name").fill("browser-scan");
+        await dashboard.locator("#group").fill("manual");
+        await dashboard.locator("#dialog-save").click();
+        await dashboard.getByText("browser-scan", { exact: true }).waitFor();
+        await dashboard.locator('#tabs [data-panel="triggers"]').click();
+        await dashboard.locator("#create-trigger-button").click();
+        await dashboard.locator("#jobKey").selectOption("manual/browser-scan");
+        await dashboard.locator("#name").fill("browser-interval");
+        await dashboard.locator("#group").fill("manual");
+        await dashboard.locator("#repeatIntervalSeconds").fill("60");
+        await dashboard.locator("#repeatCount").fill("3");
+        await dashboard.locator("#dialog-save").click();
+        await dashboard.getByText("browser-interval", { exact: true }).waitFor();
+        await dashboard.locator("#trigger-state-filter").selectOption("Paused");
+        await dashboard.waitForFunction(
+            () =>
+                document.querySelectorAll("#triggers-table tr").length === 0 &&
+                document.querySelector("#triggers-empty").classList.contains("visible"),
+        );
+        await dashboard.locator("#trigger-state-filter").selectOption("Normal");
+        await dashboard.locator("#triggers-table tr").filter({ hasText: "browser-interval" }).waitFor();
+        await dashboard
+            .locator("#triggers-table tr")
+            .filter({ hasText: "browser-interval" })
+            .getByRole("button", { name: "编辑" })
+            .click();
+        assert.equal(await dashboard.locator("#repeatIntervalSeconds").inputValue(), "60");
+        assert.equal(await dashboard.locator("#repeatCount").inputValue(), "3");
+        await dashboard.locator("#dialog-save").click();
+        await dashboard.locator('#tabs [data-panel="calendars"]').click();
+        await dashboard.locator("#create-calendar-button").click();
+        await dashboard.locator("#name").fill("browser-holidays");
+        await dashboard.locator("#timeZoneId").fill("Asia/Shanghai");
+        await dashboard.locator("#excludedDates").fill("2027-01-01");
+        await dashboard.locator("#dialog-save").click();
+        await dashboard.getByText("browser-holidays", { exact: true }).waitFor();
+        await dashboard.setViewportSize({ width: 390, height: 844 });
+        await dashboard.locator('#tabs [data-panel="calendars"]').waitFor();
+        assert.ok(await dashboard.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+        await dashboard.close();
+        checks.push("内嵌 Quartz Dashboard 中英文切换、取消后重复编辑、Job/Trigger/Calendar 管理与计划回填");
 
-    assert.ok(id.startsWith("session_"));
+        assert.ok(id.startsWith("session_"));
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: checks.length, checks, browserErrors: errors }, null, 2));
 } finally {
